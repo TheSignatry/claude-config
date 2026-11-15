@@ -2,6 +2,15 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 0.9 — 2026-11-15
+
+**Overlap minutes are the shared span, every overlapping pair is found, and all-day markers are no longer Focused production.** Found in the 15 Nov week and morning plans.
+
+- **Overlap minutes.** `detect_conflicts` computed end-of-first minus start-of-second, which overcounts whenever the second meeting sits entirely inside the first. MarTech BiWeekly (3:00–4:00) inside a five-hour board-meeting hold was reported as 120 minutes, and a Larridin check-in (2:00–2:30) inside a Give session as 60. It now uses min(both ends) minus the later start: 60 and 30.
+- **Every overlapping pair.** The loop compared only neighbors in start order, so a long meeting overlapping two later meetings was paired with the first one only. Each meeting is now compared against every earlier meeting still running. Tight transitions still compare neighbors only.
+- **All-day markers.** An all-day event with nobody else on it (a "BOARD MTG" marker) fell to the "no real attendees" rule and was labeled Focused production. It now gets no category, with the reason "all-day marker with no other attendees (not counted)", and needs no 5c judgment. All-day events were already left out of time allocation, deep-work blocks, and conflicts, so no hours change; Capacity unavailable and a known series still claim an all-day event first.
+- **Tests.** Six new `test_classification` cases: a contained meeting, a partial overlap, a long meeting with two later overlaps, a tight transition, an all-day marker, and a timed solo block that stays Focused production. Re-running the saved 15 Nov week events gives the corrected minutes and an identical `time_allocation`.
+
 ## 0.8 — 2026-10-30
 
 **Meetings with other departments are classified by rule instead of falling to 5c.** When acos-aboutme's new `owner.functional_areas` is set, an internal meeting that no earlier rule claimed and that includes someone tagged with a functional area outside the owner's own becomes Operating rhythm if it is an occurrence of a recurring series and Stakeholder partnership if it is a one-off, per the owner's direction that regular cross-department meetings run the business and one-off ones are stakeholder engagement. It runs before the two-or-more-areas rule, so it only changes events that rule would have sent to 5c, and it is off while `owner.functional_areas` is empty.

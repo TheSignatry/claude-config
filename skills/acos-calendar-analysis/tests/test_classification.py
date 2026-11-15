@@ -147,5 +147,45 @@ class IntentionalOverlapTest(unittest.TestCase):
         self.assertEqual(c["intentional_overlaps"], [])
 
 
+class OverlapTest(unittest.TestCase):
+    def _c(self, *spans):
+        evs = [(event(f"Meeting {i}", ["report1@example.org"], start=s, end=e, eid=f"m{i}"), "Operating rhythm")
+               for i, (s, e) in enumerate(spans)]
+        return cr.detect_conflicts(evs)
+
+    def test_contained_meeting_counts_its_own_length(self):
+        c = self._c(("2026-11-16T12:00:00", "2026-11-16T17:00:00"), ("2026-11-16T15:00:00", "2026-11-16T16:00:00"))
+        self.assertEqual([d["overlap_minutes"] for d in c["double_bookings"]], [60])
+
+    def test_partial_overlap_unchanged(self):
+        c = self._c(("2026-11-17T08:00:00", "2026-11-17T09:00:00"), ("2026-11-17T08:30:00", "2026-11-17T09:30:00"))
+        self.assertEqual([d["overlap_minutes"] for d in c["double_bookings"]], [30])
+
+    def test_long_meeting_pairs_with_every_later_overlap(self):
+        c = self._c(("2026-11-16T12:00:00", "2026-11-16T17:00:00"),
+                    ("2026-11-16T13:00:00", "2026-11-16T14:00:00"),
+                    ("2026-11-16T15:00:00", "2026-11-16T16:00:00"))
+        pairs = [(d["event_a"]["id"], d["event_b"]["id"], d["overlap_minutes"]) for d in c["double_bookings"]]
+        self.assertEqual(pairs, [("m0", "m1", 60), ("m0", "m2", 60)])
+
+    def test_tight_transition_still_neighbors_only(self):
+        c = self._c(("2026-11-16T09:00:00", "2026-11-16T10:00:00"), ("2026-11-16T10:05:00", "2026-11-16T11:00:00"))
+        self.assertEqual(c["double_bookings"], [])
+        self.assertEqual([t["gap_minutes"] for t in c["tight_transitions"]], [5])
+
+
+class AllDayMarkerTest(unittest.TestCase):
+    def test_solo_all_day_marker_has_no_category(self):
+        e = dict(event("BOARD MTG", [], start="2026-11-16T00:00:00", end="2026-11-17T00:00:00"), isAllDay=True)
+        r = cr.classify_primary_category(e, cr.build_lookups(profile()))
+        self.assertIsNone(r["category"])
+        self.assertFalse(r["needs_llm"])
+
+    def test_timed_solo_block_is_still_focused_production(self):
+        e = event("Deep work", [])
+        r = cr.classify_primary_category(e, cr.build_lookups(profile()))
+        self.assertEqual(r["category"], "Focused production")
+
+
 if __name__ == "__main__":
     unittest.main()

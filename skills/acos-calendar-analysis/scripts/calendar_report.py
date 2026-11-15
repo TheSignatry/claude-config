@@ -873,6 +873,16 @@ def classify_primary_category(event, lookups):
                 "needs_llm": False, "matched_series": series["name"], "series_tags": series.get("tags") or {},
                 "external_domains": ext_domains}
 
+    # An all-day event with nobody else on it ("BOARD MTG") is a day marker,
+    # not focus time. All-day events are already left out of time allocation,
+    # deep-work blocks, and conflicts, so it gets no category rather than
+    # falling to the "no real attendees" Focused production rule below, and
+    # it needs no LLM judgment. Capacity unavailable (PTO, travel) and a known
+    # series both still claim an all-day event first.
+    if event.get("isAllDay") and not others:
+        return {"category": None, "reason": "all-day marker with no other attendees (not counted)", "needs_llm": False,
+                "matched_series": None, "series_tags": {}, "external_domains": ext_domains}
+
     focused, focus_reason = _is_focused_production(others, subject)
     if focused:
         return {"category": "Focused production", "reason": focus_reason, "needs_llm": False,
@@ -1096,45 +1106,47 @@ def _intentional_overlap(a, b, intentional_overlaps):
 
 
 def detect_conflicts(events_with_category, intentional_overlaps=()):
+    """Every overlapping pair among real meetings, not just neighbors in start
+    order: a long meeting (a five-hour hold) that overlaps two later meetings
+    is paired with both. Overlap is the shared span, min(both ends) minus the
+    later start, so a meeting sitting entirely inside another counts only its
+    own length (it was end-of-first minus start-of-second, which reported a
+    one-hour meeting inside a five-hour hold as 120 minutes). Tight
+    transitions still compare neighbors only."""
     busy = [(e, c) for e, c in events_with_category if _is_schedulable(e, c)]
     busy.sort(key=lambda ec: ec[0]["start"]["dateTime"])
+    timed = [(e, *_event_times(e)) for e, _c in busy]
+
+    def _pair(a, a_start, a_end, b, b_start, b_end):
+        return {"event_a": {"id": a["id"], "subject": a.get("subject", "(No title)"),
+                            "start": a_start.strftime("%H:%M"), "end": a_end.strftime("%H:%M")},
+                "event_b": {"id": b["id"], "subject": b.get("subject", "(No title)"),
+                            "start": b_start.strftime("%H:%M"), "end": b_end.strftime("%H:%M")}}
 
     double_bookings = []
     tight_transitions = []
     acknowledged = []
-    for i in range(len(busy) - 1):
-        cur, _c1 = busy[i]
-        nxt, _c2 = busy[i + 1]
-        cur_start, cur_end = _event_times(cur)
-        nxt_start, nxt_end = _event_times(nxt)
-
-        if cur_end > nxt_start and (name := _intentional_overlap(cur, nxt, intentional_overlaps)):
-            # Kept out of double_bookings so no report flags it, but still
-            # listed so the suppression is visible rather than silent.
-            acknowledged.append({
-                "series": name,
-                "event_a": {"id": cur["id"], "subject": cur.get("subject", "(No title)"),
-                            "start": cur_start.strftime("%H:%M"), "end": cur_end.strftime("%H:%M")},
-                "event_b": {"id": nxt["id"], "subject": nxt.get("subject", "(No title)"),
-                            "start": nxt_start.strftime("%H:%M"), "end": nxt_end.strftime("%H:%M")},
-                "overlap_minutes": int((cur_end - nxt_start).total_seconds() / 60),
-            })
-        elif cur_end > nxt_start:
-            overlap_minutes = int((cur_end - nxt_start).total_seconds() / 60)
-            double_bookings.append({
-                "event_a": {"id": cur["id"], "subject": cur.get("subject", "(No title)"),
-                            "start": cur_start.strftime("%H:%M"), "end": cur_end.strftime("%H:%M")},
-                "event_b": {"id": nxt["id"], "subject": nxt.get("subject", "(No title)"),
-                            "start": nxt_start.strftime("%H:%M"), "end": nxt_end.strftime("%H:%M")},
-                "overlap_minutes": overlap_minutes,
-            })
-        elif (nxt_start - cur_end).total_seconds() < 600:
-            gap_minutes = int((nxt_start - cur_end).total_seconds() / 60)
-            tight_transitions.append({
-                "event_a": {"id": cur["id"], "subject": cur.get("subject", "(No title)"), "end": cur_end.strftime("%H:%M")},
-                "event_b": {"id": nxt["id"], "subject": nxt.get("subject", "(No title)"), "start": nxt_start.strftime("%H:%M")},
-                "gap_minutes": gap_minutes,
-            })
+    for j, (nxt, nxt_start, nxt_end) in enumerate(timed):
+        for cur, cur_start, cur_end in timed[:j]:
+            if cur_end <= nxt_start:
+                continue
+            overlap_minutes = int((min(cur_end, nxt_end) - nxt_start).total_seconds() / 60)
+            entry = _pair(cur, cur_start, cur_end, nxt, nxt_start, nxt_end)
+            entry["overlap_minutes"] = overlap_minutes
+            if name := _intentional_overlap(cur, nxt, intentional_overlaps):
+                # Kept out of double_bookings so no report flags it, but still
+                # listed so the suppression is visible rather than silent.
+                acknowledged.append({"series": name, **entry})
+            else:
+                double_bookings.append(entry)
+        if j:
+            cur, _cur_start, cur_end = timed[j - 1]
+            if cur_end <= nxt_start and (nxt_start - cur_end).total_seconds() < 600:
+                tight_transitions.append({
+                    "event_a": {"id": cur["id"], "subject": cur.get("subject", "(No title)"), "end": cur_end.strftime("%H:%M")},
+                    "event_b": {"id": nxt["id"], "subject": nxt.get("subject", "(No title)"), "start": nxt_start.strftime("%H:%M")},
+                    "gap_minutes": int((nxt_start - cur_end).total_seconds() / 60),
+                })
 
     return {"double_bookings": double_bookings, "tight_transitions": tight_transitions,
             "intentional_overlaps": acknowledged}
