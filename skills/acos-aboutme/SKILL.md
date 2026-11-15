@@ -1,8 +1,8 @@
 ---
 name: acos-aboutme
 description: "Shared identity and org-chart profile for the acos skill family (cos, acos-email-sort, acos-jira-analysis, acos-calendar-analysis, and future acos skills) — who's a VIP/Shepherd/executive, who's staff/reports/team, which vendors are trusted partners and what functional area they belong to, which contacts should never be auto-declined or auto-filed, how to sign off an email, which Jira project keys belong to each workspace group, working hours, staff position type, known recurring meeting series, and time-allocation targets. Use when: setting up or updating an acos profile, add a VIP, add a direct report or staff member, add someone to my team, add a partner vendor, tag a functional area, add a protected contact, change my email signoff, who's on my VIP list, add a Jira project to a workspace group, change my Jira upcoming window, edit my QA checks, change my working hours, change my staff position type, add a known meeting series, correct a meeting's category, update acos aboutme, run acos aboutme."
-version: "0.11"
-release_date: "2026-11-01"
+version: "0.12"
+release_date: "2026-11-15"
 ---
 
 ## Context
@@ -39,6 +39,7 @@ Handle these as small, targeted edits to `state/profile.json`, not a full re-enr
 - "Treat \<Roadmap value\> as concluded for archived ideas" → add it to `jira_workspaces.archive_qa.concluding_roadmap`.
 - "Change my stale threshold to \<N\> days" → set `jira_workspaces.support_qa.stale_days`.
 - "Change the customer-update window to \<N\> days" → set `jira_workspaces.support_qa.customer_update_days`.
+- "Count internal notes as customer updates" → set `jira_workspaces.support_qa.customer_update_public_only` to false (the default, true, counts only comments the requester can see).
 - "Turn off the past-due check" (or any support check) → set that entry's `enabled` to false in `jira_workspaces.support_qa.checks`.
 - "Only count Polaris work item links as delivery links" → set `jira_workspaces.support_qa.delivery_link_types` to `["Polaris work item link"]`; an empty list means any link to a non-support ticket counts.
 - "Add \<request type\> to the enhancement list" → append to `jira_workspaces.support_qa.enhancement_request_types`.

@@ -322,6 +322,7 @@
       "stale_days": 14,
       "customer_quiet_days": 14,
       "customer_update_days": 30,
+      "customer_update_public_only": true,
       "enhancement_grace_days": 7,
       "month_untouched_days": 30,
       "enhancement_request_types": [
@@ -329,7 +330,8 @@
       ],
       "status_names": {
         "waiting_on_us": [
-          "Waiting for support"
+          "Waiting for support",
+          "In Progress"
         ],
         "waiting_on_customer": [
           "Waiting for customer"
@@ -340,6 +342,7 @@
       },
       "customer_update_statuses": [
         "Waiting for support",
+        "In Progress",
         "Pending"
       ],
       "delivery_link_scope": "any_non_support",
@@ -876,7 +879,8 @@
         },
         "support": {
           "mine_statuses": [
-            "Waiting for support"
+            "Waiting for support",
+            "In Progress"
           ],
           "waiting_statuses": [
             "Waiting for customer",

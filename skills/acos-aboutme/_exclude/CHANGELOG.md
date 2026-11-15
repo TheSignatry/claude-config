@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 0.12 — 2026-11-15
+
+**SUP "In Progress" counts as work on our side, and internal notes stop counting as customer updates, for acos-jira-analysis 0.8.** A 15 Nov Personal Focus run parked SUP-1243 (In Progress, High urgency, past its Sep 30 due date) and left it out of Next moves, because "In Progress" was in no support status list. Support QA had the same gap: an In Progress ticket got no status group, so its stale-on-our-side check never ran.
+
+- `defaults.json` and `profile.example.json` add "In Progress" to `jira_workspaces.focus.lanes.support.mine_statuses`, `support_qa.status_names.waiting_on_us`, and `support_qa.customer_update_statuses`, so an in-progress ticket is held to the 30-day customer-update rule too.
+- New `support_qa.customer_update_public_only` (default true), in both files. The v2 Atlassian connector now returns each comment's `jsdPublic` flag, so Support QA can skip internal notes when deciding whether the requester heard from the team. Documented with an update phrase ("count internal notes as customer updates" turns it off).
+
 ## 0.11 — 2026-11-01
 
 New optional `owner.functional_areas`: the `functional_areas` keys that are the owner's own department. acos-calendar-analysis 0.8 treats every other key as another department for its recurring-versus-one-off rule, which stays off while this is empty. Documented on the `owner` schema line with an update phrase ("my team spans …"), and shipped empty in `profile.example.json`.
