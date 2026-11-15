@@ -22,7 +22,7 @@
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.12, recorded 2026-10-13).
+No version change since the last recorded snapshot (v0.12, recorded 2026-11-04).
 
 ## Findings
 
