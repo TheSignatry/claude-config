@@ -289,8 +289,12 @@ def build_support_report(plan, raw, today=None):
         block = (i.get("fields") or {}).get("comment") or {}
         lst = block.get("comments") if isinstance(block, dict) else block
         lst = lst or []
-        # Only created + author are read. Bodies are never touched.
-        comments[i["key"]] = [(c.get("created"), display_value((c.get("author") or {}).get("displayName"))) for c in lst]
+        # Only created, author, and the public flag are read. Bodies are never touched.
+        # With customer_update_public_only, an internal note (jsdPublic false) is not an
+        # update the requester saw. A missing flag (v1 connector data) still counts.
+        public_only = sq.get("customer_update_public_only", False)
+        comments[i["key"]] = [(c.get("created"), display_value((c.get("author") or {}).get("displayName")))
+                              for c in lst if not (public_only and c.get("jsdPublic") is False)]
         if isinstance(block, dict) and isinstance(block.get("total"), int) and block["total"] > len(lst):
             truncated.append(i["key"])
     if truncated:
@@ -450,7 +454,10 @@ def _diagnostics(items, pending, by_type, count, sq, sf, diag, ttr_n, n_open):
     if sf.get("timely_updates") and nu_check:
         out.append(["Timely Updates measures time in Pending, not updates",
                     f"Its clock starts when a ticket enters Pending and keeps running through comments, so the report computes “{nu_check['name']}” from the last team comment instead. "
-                    f"{count(nu_check['id'])} tickets have gone {sq['customer_update_days']}+ days without one. The connector doesn’t expose whether a comment was public or internal, so an internal note currently counts as an update."])
+                    f"{count(nu_check['id'])} tickets have gone {sq['customer_update_days']}+ days without one. "
+                    + ("Internal notes are left out, so only comments the requester can see count."
+                       if sq.get("customer_update_public_only") else
+                       "Internal notes count as updates too, because customer_update_public_only is off.")])
     if "due_before_today" in by_type:
         with_due = [t for t in items if t["due"]]
         od = count(by_type["due_before_today"])

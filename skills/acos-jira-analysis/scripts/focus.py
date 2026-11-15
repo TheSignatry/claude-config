@@ -499,11 +499,14 @@ def build_focus_report(plan, raw, today=None):
     odm = count(od_id, mine_items)
     wk = count(by_type.get("date_within"), items)
 
-    def nw(n):
-        return num_word(n) if n else "no"
-    headline = (f"{cap(nw(yc))} {'person is' if yc == 1 else 'people are'} waiting on you, {nw(odm)} of your items "
-                f"{'is' if odm == 1 else 'are'} past due, and {nw(wk)} more land{'s' if wk == 1 else ''} in the next "
-                f"{num_word(fc['week_days']) if fc['week_days'] < 10 else fc['week_days']} days.")
+    week = f"{num_word(fc['week_days']) if fc['week_days'] < 10 else fc['week_days']} days"
+    waiting_part = (f"{num_word(yc)} {'person is' if yc == 1 else 'people are'} waiting on you" if yc
+                    else "nobody is waiting on you")
+    due_part = (f"{num_word(odm)} of your items {'is' if odm == 1 else 'are'} past due" if odm
+                else "nothing is past due")
+    week_part = (f"{num_word(wk)} more land{'s' if wk == 1 else ''} in the next {week}" if wk
+                 else f"nothing lands in the next {week}")
+    headline = f"{cap(waiting_part)}, {due_part}, and {week_part}."
     subhead = (f"You own {len(items)} open items: {len(mine_items)} are your move, {len(waiting)} are waiting on someone else, "
                f"and {len(parked)} are parked. {count(cu_id, items)} parked items haven’t moved in {fc['parked_untouched_days']}+ days, "
                f"and {count(pg_id, items)} committed roadmap ideas are missing required fields.")

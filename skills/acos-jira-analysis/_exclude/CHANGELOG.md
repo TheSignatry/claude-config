@@ -2,6 +2,28 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 0.8 — 2026-11-15
+
+**Reads the v2 Atlassian connector.** The connector's move to v2 changed the page shape, and every report misread it. A 13 Nov Personal Focus run flagged all 15 of the owner's roadmap ideas as missing every required field, showed GE-262 as having no Give ticket ID, and filed an overdue, high-urgency ticket under "close or hand off". Every link in the standard report's markdown came out empty. The v2 differences, verified live on TRM-295 and SUP-1244:
+
+- Every page is wrapped in `{"data": {...}}`. `collect` rejected inline pages outright.
+- Custom fields move from `fields.customfield_N` to `fields.customFields["<label>"] = {"id", "value"}`, so every check reading a `customfield_*` key saw it as empty.
+- The compact default view leaves out `issuelinks` and `comment`, and sends `statusCategory` with a name but no key. `view: "full"` restores all three.
+- No issue carries a `webUrl`.
+
+The fixes:
+
+- **`collect`** unwraps the `data` envelope, and the new `normalize_issue()` moves each `customFields` entry back to its id (a top-level id already present wins) and fills a missing `statusCategory.key` from its name. A v1 node passes through unchanged. All six report scripts read the normalized nodes, so none of them changed.
+- **Plans.** Every query printed by `plan`, `qa-plan`, `support-qa-plan`, `work-qa-plan`, `archive-qa-plan`, `focus-plan`, and `focus-comments` now carries `view: "full"`. `SKILL.md`'s Fetch step says to pass it, and its oversized-page note names v2's `isLast`/`nextPageToken`.
+- **Links.** The standard report builds each row's URL from the plan's `cloud_id` and the key when `webUrl` is absent, so acos-main's week and morning plans get working links again.
+- **Tests.** `tests/test_connector_v2.py` adds 14 tests. The main one rewrites the existing pseudonymized focus fixture into the v2 shape, so no new connector data enters the repo, and requires both shapes to produce the golden payload. Re-running the 13 Nov live focus pages through the new `collect` reads them correctly with no hand conversion: 6 real field gaps instead of 15, and GE-262 shows GCP-8981.
+
+**Two follow-ups from the same runs.**
+
+- **Focus headline at zero.** A count of zero read "no of your items are past due, and no more land in the next seven days". Each clause now has its own zero form ("nobody is waiting on you", "nothing is past due", "nothing lands in the next seven days"). A new `test_focus` case covers all three at zero; the golden payload is unchanged.
+- **Support QA counts only public comments as customer updates.** The v2 connector returns each comment's `jsdPublic` flag. With `support_qa.customer_update_public_only` on (default true in acos-aboutme 0.12), internal notes are skipped when finding the last team comment; a comment with no flag, as in v1 data, still counts. The diagnostic sentence, `SKILL.md`, and `references/support_qa_design.md` no longer say the flag is unavailable. Four new `test_support_qa` cases. The Support QA golden was regenerated from the script, and its diff is exactly those two sentences. acos-aboutme 0.12 also adds "In Progress" to the support lists, so the 15 Nov focus pages now put SUP-1243 first in Next moves.
+- The suite is 160 tests, all passing.
+
 ## 0.7 — 2026-11-01
 
 **`collect` subcommand, and oversized connector pages are now a documented, expected step.** Every Product QA run began with "Error: result (N characters) exceeds maximum allowed tokens". It is harmless: the host saves the full page to a file, which keeps it out of the conversation. But `SKILL.md` never said so, so each run had to work out the recovery and stitch the pages together with `jq` on its own.

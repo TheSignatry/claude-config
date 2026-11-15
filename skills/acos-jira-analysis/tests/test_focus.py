@@ -220,5 +220,17 @@ class Plan(unittest.TestCase):
         self.assertNotIn("comment", plan["queries"][0]["fields"])
 
 
+class ZeroHeadline(unittest.TestCase):
+    """With no comments and every date months away, all three headline counts
+    are zero, and each clause reads as a sentence instead of "no of your items"."""
+
+    def test_zero_counts_read_cleanly(self):
+        plan, raw = load()
+        raw = dict(raw, focus_comments=[])
+        p = focus.build_focus_report(plan, raw, date(2026, 1, 5))
+        self.assertEqual(p["headline"],
+                         "Nobody is waiting on you, nothing is past due, and nothing lands in the next seven days.")
+
+
 if __name__ == "__main__":
     unittest.main()

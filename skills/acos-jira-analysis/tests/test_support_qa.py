@@ -274,5 +274,52 @@ class Plan(unittest.TestCase):
             self.assertTrue(re.search(r"<title>Support QA \(SUP\), 24 Oct 2026</title>", out.read_text()))
 
 
+class PublicOnlyComments(unittest.TestCase):
+    """customer_update_public_only skips internal notes (jsdPublic false) when
+    finding the last team comment. A comment with no flag still counts."""
+
+    @staticmethod
+    def _mark(raw, key, public):
+        for page in raw["support_qa_comments"]:
+            for node in page["issues"]["nodes"]:
+                if node["key"] == key:
+                    for c in node["fields"]["comment"]["comments"]:
+                        c["jsdPublic"] = public
+
+    def _nu(self, plan, raw, key):
+        p = sq.build_support_report(plan, raw, TODAY)
+        item = next(i for i in p["items"] if i["key"] == key)
+        return bool(item["qa"].get("nu")), item["teamCommentDays"]
+
+    def setUp(self):
+        self.plan, self.raw = load()
+        self.key = "SUP-1387"  # in scope, and passes the check on its team comments
+        self.assertEqual(self._nu(self.plan, self.raw, self.key)[0], False)
+
+    def test_internal_notes_do_not_count_when_on(self):
+        plan, raw = copy.deepcopy(self.plan), copy.deepcopy(self.raw)
+        plan["support_qa"]["customer_update_public_only"] = True
+        self._mark(raw, self.key, False)
+        failed, days = self._nu(plan, raw, self.key)
+        self.assertTrue(failed)
+        self.assertIsNone(days)
+
+    def test_internal_notes_count_when_off(self):
+        raw = copy.deepcopy(self.raw)
+        self._mark(raw, self.key, False)
+        self.assertEqual(self._nu(self.plan, raw, self.key)[0], False)
+
+    def test_missing_flag_still_counts(self):
+        plan = copy.deepcopy(self.plan)
+        plan["support_qa"]["customer_update_public_only"] = True
+        self.assertEqual(self._nu(plan, self.raw, self.key)[0], False)
+
+    def test_public_comments_count(self):
+        plan, raw = copy.deepcopy(self.plan), copy.deepcopy(self.raw)
+        plan["support_qa"]["customer_update_public_only"] = True
+        self._mark(raw, self.key, True)
+        self.assertEqual(self._nu(plan, raw, self.key)[0], False)
+
+
 if __name__ == "__main__":
     unittest.main()

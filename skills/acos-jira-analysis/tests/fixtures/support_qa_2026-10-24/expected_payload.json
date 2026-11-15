@@ -5326,7 +5326,7 @@
     ],
     [
       "Timely Updates measures time in Pending, not updates",
-      "Its clock starts when a ticket enters Pending and keeps running through comments, so the report computes “No customer update in 30 days” from the last team comment instead. 51 tickets have gone 30+ days without one. The connector doesn’t expose whether a comment was public or internal, so an internal note currently counts as an update."
+      "Its clock starts when a ticket enters Pending and keeps running through comments, so the report computes “No customer update in 30 days” from the last team comment instead. 51 tickets have gone 30+ days without one. Internal notes count as updates too, because customer_update_public_only is off."
     ],
     [
       "Due dates don’t mean much yet",
@@ -5384,7 +5384,7 @@
     ],
     [
       "Known limits",
-      "Public and internal comments can't be told apart, so an internal note counts as an update. The team roster matches comment authors by display name, because that is all the connector returns. Due dates may be set by automation at intake."
+      "The v2 connector flags each comment public or internal (jsdPublic), and with customer_update_public_only on, only public comments count as an update; a comment with no flag, as in v1 data, still counts. The team roster matches comment authors by display name, because that is all the connector returns. Due dates may be set by automation at intake."
     ]
   ],
   "sourceLine": "Source: Jira Service Management project SUP on signatry1.atlassian.net, read 24 Oct 2026. Read-only; nothing in Jira was changed.",

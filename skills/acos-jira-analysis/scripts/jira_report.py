@@ -446,6 +446,12 @@ def _group_label(group, keys):
     return f"{GROUP_LABELS[group]} ({', '.join(keys)})"
 
 
+def _issue_url(issue, site):
+    """The issue's own webUrl when the connector sends one (v1), else the
+    browse link built from the plan's site and the key (v2 sends none)."""
+    return issue.get("webUrl") or (site + issue["key"] if site else "")
+
+
 def build_report(plan, raw, today=None):
     """Structured, JSON-serializable result — the intermediate step acos-main
     consumes directly without parsing markdown.
@@ -461,6 +467,8 @@ def build_report(plan, raw, today=None):
     pf = plan.get("product_fields") or DEFAULT_PRODUCT_FIELDS
     since, until = plan.get("since"), plan.get("until")
     date_range = bool(since and until)
+    # The v2 Atlassian connector sends no webUrl, so links are built from the site.
+    site = f"https://{plan['cloud_id']}/browse/" if plan.get("cloud_id") else ""
 
     summary = []
     product_detail = []
@@ -492,7 +500,7 @@ def build_report(plan, raw, today=None):
                 continue
             product_detail.append({
                 "key": issue["key"],
-                "url": issue.get("webUrl", ""),
+                "url": _issue_url(issue, site),
                 "summary": fields.get("summary", ""),
                 "product_area": _product_area_str(fields.get(pf["product_area"])),
                 "assignee": _display_name(fields.get("assignee")),
@@ -512,7 +520,7 @@ def build_report(plan, raw, today=None):
                     continue
                 delivered_in_range.append({
                     "key": issue["key"],
-                    "url": issue.get("webUrl", ""),
+                    "url": _issue_url(issue, site),
                     "summary": fields.get("summary", ""),
                     "product_area": _product_area_str(fields.get(pf["product_area"])),
                     "assignee": _display_name(fields.get("assignee")),
@@ -533,7 +541,7 @@ def build_report(plan, raw, today=None):
             if bucket is not None:
                 support_detail.append({
                     "key": issue["key"],
-                    "url": issue.get("webUrl", ""),
+                    "url": _issue_url(issue, site),
                     "summary": fields.get("summary", ""),
                     "status": (fields.get("status") or {}).get("name", ""),
                     "priority": (fields.get("priority") or {}).get("name", ""),
@@ -552,7 +560,7 @@ def build_report(plan, raw, today=None):
                     continue
                 resolved_rows.append({
                     "key": issue["key"],
-                    "url": issue.get("webUrl", ""),
+                    "url": _issue_url(issue, site),
                     "summary": fields.get("summary", ""),
                     "status": (fields.get("status") or {}).get("name", ""),
                     "priority": (fields.get("priority") or {}).get("name", ""),
@@ -578,7 +586,7 @@ def build_report(plan, raw, today=None):
             if bucket is not None:
                 work_detail.append({
                     "key": issue["key"],
-                    "url": issue.get("webUrl", ""),
+                    "url": _issue_url(issue, site),
                     "summary": fields.get("summary", ""),
                     "status": (fields.get("status") or {}).get("name", ""),
                     "priority": (fields.get("priority") or {}).get("name", ""),
@@ -694,11 +702,24 @@ def render_markdown(report):
     return "\n".join(parts) + "\n"
 
 
+# Every query runs with the connector's "full" view. The v2 compact default
+# leaves out issuelinks, comments, and statusCategory.key, which the QA and
+# focus reports need; explicit `fields` still bound what comes back.
+QUERY_VIEW = "full"
+
+
+def _with_view(plan):
+    for q in plan.get("queries") or []:
+        if isinstance(q, dict):
+            q.setdefault("view", QUERY_VIEW)
+    return plan
+
+
 def cmd_plan(args):
     if bool(args.since) != bool(args.until):
         _fail("--since and --until must be given together, or not at all.")
     plan = build_plan(args.aboutme, args.cloud_id, since=args.since, until=args.until)
-    print(json.dumps(plan, indent=2))
+    print(json.dumps(_with_view(plan), indent=2))
 
 
 def cmd_report(args):
@@ -742,6 +763,9 @@ def _page_payload(text, source):
             data = json.loads("".join(b["text"] for b in data))
         except ValueError:
             raise CollectError(f"{source} holds text blocks that are not JSON.")
+    # The v2 Atlassian connector wraps every page in {"data": {...}}.
+    if isinstance(data, dict) and "issues" not in data and isinstance(data.get("data"), dict):
+        data = data["data"]
     if not isinstance(data, dict) or "issues" not in data:
         raise CollectError(f"{source} has no `issues`; is it a searchJiraIssuesUsingJql result?")
     return data
@@ -759,6 +783,33 @@ def _page_issues(data):
     return issues or [], has_more
 
 
+# statusCategory names the v2 connector's compact view sends without a key.
+STATUS_CATEGORY_KEYS = {"To Do": "new", "In Progress": "indeterminate", "Done": "done"}
+
+
+def normalize_issue(issue):
+    """Return an issue node in the v1 field layout every report reads.
+
+    The v2 Atlassian connector nests custom fields by display label,
+    fields.customFields["Roadmap"] = {"id": "customfield_10139", "value": ...},
+    where v1 put the value at fields.customfield_10139. Each one is moved back
+    to its id; an id already present at the top level wins. A statusCategory
+    with a name but no key (v2 compact view) gets the key from that name.
+    Nothing else about the issue changes, and a v1 node passes through as is."""
+    fields = issue.get("fields")
+    if not isinstance(fields, dict):
+        return issue
+    custom = fields.pop("customFields", None)
+    if isinstance(custom, dict):
+        for entry in custom.values():
+            if isinstance(entry, dict) and entry.get("id"):
+                fields.setdefault(entry["id"], entry.get("value"))
+    category = (fields.get("status") or {}).get("statusCategory") if isinstance(fields.get("status"), dict) else None
+    if isinstance(category, dict) and "key" not in category and category.get("name") in STATUS_CATEGORY_KEYS:
+        category["key"] = STATUS_CATEGORY_KEYS[category["name"]]
+    return issue
+
+
 def collect_pages(pages, plan=None, base=None):
     """`pages` is an ordered list of (query_id, text, source). Returns the raw
     dict: `base` (if any) plus each query id's pages concatenated in order.
@@ -766,7 +817,7 @@ def collect_pages(pages, plan=None, base=None):
     fresh, last_has_more = {}, {}
     for qid, text, source in pages:
         issues, has_more = _page_issues(_page_payload(text, source))
-        fresh.setdefault(qid, []).extend(issues)
+        fresh.setdefault(qid, []).extend(normalize_issue(i) for i in issues)
         last_has_more[qid] = has_more
     for qid, more in last_has_more.items():
         if more:
@@ -821,7 +872,7 @@ def cmd_qa_plan(args):
                                         load_acos_profile(args.aboutme), cloud_id, today, agenda)
     except product_qa.QAError as e:
         _fail(str(e))
-    print(json.dumps(plan, indent=2, ensure_ascii=False))
+    print(json.dumps(_with_view(plan), indent=2, ensure_ascii=False))
 
 
 def cmd_qa_report(args):
@@ -871,7 +922,7 @@ def cmd_archive_qa_plan(args):
         plan = archive_qa.build_archive_plan(workspaces, resolve_product_fields(workspaces), cloud_id)
     except qa_common.QAError as e:
         _fail(str(e))
-    print(json.dumps(plan, indent=2, ensure_ascii=False))
+    print(json.dumps(_with_view(plan), indent=2, ensure_ascii=False))
 
 
 def cmd_archive_qa_report(args):
@@ -906,7 +957,7 @@ def cmd_support_qa_plan(args):
                                              load_acos_profile(args.aboutme), cloud_id, today)
     except qa_common.QAError as e:
         _fail(str(e))
-    print(json.dumps(plan, indent=2, ensure_ascii=False))
+    print(json.dumps(_with_view(plan), indent=2, ensure_ascii=False))
 
 
 def cmd_support_qa_report(args):
@@ -954,7 +1005,7 @@ def cmd_work_qa_plan(args):
                                        load_acos_profile(args.aboutme), cloud_id, today)
     except qa_common.QAError as e:
         _fail(str(e))
-    print(json.dumps(plan, indent=2, ensure_ascii=False))
+    print(json.dumps(_with_view(plan), indent=2, ensure_ascii=False))
 
 
 def cmd_work_qa_lookups(args):
@@ -1007,7 +1058,7 @@ def cmd_focus_plan(args):
                                       load_acos_profile(args.aboutme), cloud_id, today)
     except qa_common.QAError as e:
         _fail(str(e))
-    print(json.dumps(plan, indent=2, ensure_ascii=False))
+    print(json.dumps(_with_view(plan), indent=2, ensure_ascii=False))
 
 
 def cmd_focus_comments(args):
@@ -1020,6 +1071,8 @@ def cmd_focus_comments(args):
         q = focus.focus_comments_query(plan, raw, today)
     except qa_common.QAError as e:
         _fail(str(e))
+    if q:
+        q.setdefault("view", QUERY_VIEW)
     print(json.dumps({"query": q}, indent=2, ensure_ascii=False))
 
 
