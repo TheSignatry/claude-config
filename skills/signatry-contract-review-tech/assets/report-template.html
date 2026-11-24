@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lora&family=Mulish:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --legacy:#2b7a78;--glacier:#3aafa9;--ice:#def2f1;--midnight:#17242a;--dawn:#fbb03b;
+  --bg:#ffffff;--surface:#f7fbfb;--text:#17242a;--muted:#4d5b60;--line:#d5e3e2;
+  --g:#2e7d4f;--g-bg:#e3f3e9;--y:#9a6400;--y-bg:#fff3d6;--r:#b3261e;--r-bg:#fde5e3;--na:#6b7478;--na-bg:#eef1f2;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#101a1e;--surface:#17242a;--text:#e8f1f1;--muted:#a9b9bc;--line:#2c3d44;
+  --g:#7fd3a0;--g-bg:#173126;--y:#f5c86b;--y-bg:#3a2e12;--r:#ff9b93;--r-bg:#3d1b19;--na:#a9b4b7;--na-bg:#243238;
+}}
+:root[data-theme="dark"]{
+  --bg:#101a1e;--surface:#17242a;--text:#e8f1f1;--muted:#a9b9bc;--line:#2c3d44;
+  --g:#7fd3a0;--g-bg:#173126;--y:#f5c86b;--y-bg:#3a2e12;--r:#ff9b93;--r-bg:#3d1b19;--na:#a9b4b7;--na-bg:#243238;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 Mulish,system-ui,sans-serif}
+header{background:var(--legacy);color:#fff;padding:28px 16px}
+.wrap{max-width:1040px;margin:0 auto;padding:0 16px}
+header .wrap{display:flex;gap:20px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header img{height:40px}
+.kicker{font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--dawn);margin:0 0 4px}
+h1,h2,h3{font-family:Lora,Georgia,serif;font-weight:400;margin:0}
+h1{font-size:28px;line-height:1.2}
+h2{font-size:22px;margin:36px 0 12px;color:var(--legacy)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) h2{color:var(--glacier)}}
+:root[data-theme="dark"] h2{color:var(--glacier)}
+h3{font-size:18px}
+.banner{background:var(--y-bg);color:var(--y);border:1px solid var(--y);border-radius:8px;padding:10px 14px;margin:20px 0 0;font-weight:700;font-size:13px}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px 24px;margin:20px 0;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:10px}
+.meta div{font-size:13px}.meta b{display:block;color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.score{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+@media(max-width:600px){.score{grid-template-columns:repeat(2,1fr)}}
+.tile{border-radius:10px;padding:16px;text-align:center;border:1px solid var(--line)}
+.tile .n{font-size:34px;font-weight:800;line-height:1}.tile .l{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;margin-top:6px}
+.t-r{background:var(--r-bg);color:var(--r)}.t-y{background:var(--y-bg);color:var(--y)}.t-g{background:var(--g-bg);color:var(--g)}.t-na{background:var(--na-bg);color:var(--na)}.t-uc{background:var(--surface);color:var(--legacy);border-style:dashed}
+.counsel{padding-left:20px}.counsel li{margin:0 0 10px}.counsel blockquote{margin-top:6px}
+.summary{margin:16px 0 0;padding:16px;border-left:4px solid var(--glacier);background:var(--surface);border-radius:0 8px 8px 0}
+.notes{margin:12px 0 0;padding-left:20px;color:var(--muted);font-size:13px}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+td:first-child,td:nth-child(4){white-space:nowrap}
+th{background:var(--surface);font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+tr.cat td{background:var(--surface);font-weight:800;color:var(--legacy);font-size:12px;letter-spacing:.05em;text-transform:uppercase}
+.pill{display:inline-block;min-width:62px;text-align:center;padding:2px 10px;border-radius:999px;font-weight:800;font-size:11px;letter-spacing:.06em}
+.p-red{background:var(--r-bg);color:var(--r)}.p-yellow{background:var(--y-bg);color:var(--y)}.p-green{background:var(--g-bg);color:var(--g)}.p-na{background:var(--na-bg);color:var(--na)}
+a.jump{color:inherit}
+.card{border:1px solid var(--line);border-radius:10px;margin:0 0 16px;overflow:hidden}
+.card .hd{display:flex;gap:12px;align-items:center;padding:12px 16px;flex-wrap:wrap}
+.card.red .hd{background:var(--r-bg)}.card.yellow .hd{background:var(--y-bg)}
+.card .hd .id{font-weight:800;font-size:13px;color:var(--muted)}
+.card .bd{padding:14px 16px}
+.lbl{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:12px 0 4px}
+.lbl:first-child{margin-top:0}
+blockquote{margin:0;padding:10px 14px;border-left:4px solid var(--glacier);background:var(--surface);font-style:italic;border-radius:0 6px 6px 0}
+.absent{margin:0;padding:10px 14px;border-left:4px dashed var(--na);background:var(--surface);color:var(--muted);border-radius:0 6px 6px 0}
+.refs{font-size:12.5px;color:var(--muted)}
+code{background:var(--ice);color:var(--midnight);padding:1px 6px;border-radius:4px;font-size:12px}
+footer{margin:40px 0 32px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
+@media print{header{-webkit-print-color-adjust:exact;print-color-adjust:exact}.card{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div><p class="kicker">IT Contract Review</p><h1>{{CONTRACT_TITLE}}</h1></div>
+  <img src="{{LOGO}}" alt="The Signatry">
+</div></header>
+<main class="wrap">
+  <div class="banner">INTERNAL — FIRST-PASS REVIEW. Human review and approval required before use in any vendor, legal, or financial decision (IT14 Policy 1).</div>
+  <section class="meta">{{META}}</section>
+
+  <h2>Compliance summary</h2>
+  <div class="score">
+    <div class="tile t-r"><div class="n">{{N_RED}}</div><div class="l">Red</div></div>
+    <div class="tile t-y"><div class="n">{{N_YELLOW}}</div><div class="l">Yellow</div></div>
+    <div class="tile t-g"><div class="n">{{N_GREEN}}</div><div class="l">Green</div></div>
+    <div class="tile t-na"><div class="n">{{N_NA}}</div><div class="l">N/A</div></div>
+    <div class="tile t-uc"><div class="n">{{N_UC}}</div><div class="l">Uncatalogued</div></div>
+  </div>
+  <div class="summary">{{SUMMARY}}</div>
+  {{NOTES}}
+
+  <h2>Scorecard</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Rule</th><th>Requirement</th><th>Policy basis</th><th>Status</th><th>Contract section</th></tr></thead>
+    <tbody>{{ROWS}}</tbody>
+  </table></div>
+
+  <h2>Findings requiring action</h2>
+  {{CARDS}}
+
+  <h2>Outside the rule catalog: confirm policy basis</h2>
+  <p class="refs">Clauses that affect data protection, security, vendor risk, incident response, retention, or AI use but aren't covered by a catalog rule. Each needs the cited policy section confirmed against the source policy before it is used in a vendor decision.</p>
+  {{UC_SECTION}}
+
+  <h2>Counsel review</h2>
+  <p class="refs">Purely legal questions, not scored above.</p>
+  {{COUNSEL}}
+
+  <footer>
+    <p><b>Benchmarks:</b> {{BENCHMARKS}}</p>
+    <p>Recommendations cite the Standard Clause Library (<code>SC-</code> IDs), which is still a draft pending Legal review. Quotes are verbatim from the contract file reviewed and have been checked against the source text automatically.</p>
+    <p>This is informational only and is not professional advice. Review by the appropriate internal team is required before use. Prepared with AI assistance on {{GENERATED}}.</p>
+  </footer>
+</main>
+</body>
+</html>

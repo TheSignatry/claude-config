@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-full-use` (default — not yet reviewed for this skill)
 
-`signatry-content-guardrails`'s typical-call footprint is 0.24x the Signatry median (1,443 vs 5,995 tokens across 17 skills).
+`signatry-content-guardrails`'s typical-call footprint is 0.19x the Signatry median (1,443 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 43 | 43 | 253 | 501 |
-| Tokens | 1,443 | 1,443 | 5,995 | 8,100 |
+| Lines | 43 | 43 | 280 | 501 |
+| Tokens | 1,443 | 1,443 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v2.1, recorded 2026-09-24).
+No version change since the last recorded snapshot (v2.1, recorded 2026-11-24).
 
 ## Findings
 

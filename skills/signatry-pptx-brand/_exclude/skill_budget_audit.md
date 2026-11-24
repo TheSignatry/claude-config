@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-full-use` — scripts/ are sequential steps in this skill's own 'Definition of done' checklist and run on every build; the bundled logo assets and design-system.md are required reading/assets for any deck, not just some.
 
-`signatry-pptx-brand`'s typical-call footprint is 4.06x the Signatry median (24,349 vs 5,995 tokens across 17 skills) **[OUTLIER]**.
+`signatry-pptx-brand`'s typical-call footprint is 3.14x the Signatry median (24,349 vs 7,752 tokens across 18 skills) **[OUTLIER]**.
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 1,102 | 1,102 | 253 | 501 |
-| Tokens | 24,349 | 24,349 | 5,995 | 8,100 |
+| Lines | 1,102 | 1,102 | 280 | 501 |
+| Tokens | 24,349 | 24,349 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v2.5, recorded 2026-09-24).
+No version change since the last recorded snapshot (v2.5, recorded 2026-11-24).
 
 ## Findings
 

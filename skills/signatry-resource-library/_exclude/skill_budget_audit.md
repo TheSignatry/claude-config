@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — reference/maintenance.md documents a scheduled maintenance cycle explicitly described as not part of ordinary use -- a normal donor-resource lookup doesn't load it.
 
-`signatry-resource-library`'s typical-call footprint is 0.53x the Signatry median (3,164 vs 5,995 tokens across 17 skills).
+`signatry-resource-library`'s typical-call footprint is 0.41x the Signatry median (3,164 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 219 | 326 | 253 | 501 |
-| Tokens | 3,164 | 4,283 | 5,995 | 8,100 |
+| Lines | 219 | 326 | 280 | 501 |
+| Tokens | 3,164 | 4,283 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v1.0.1, recorded 2026-09-24).
+No version change since the last recorded snapshot (v1.0.1, recorded 2026-11-24).
 
 ## Findings
 

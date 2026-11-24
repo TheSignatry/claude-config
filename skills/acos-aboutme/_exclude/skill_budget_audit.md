@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — Two reference files that are never both loaded. references/profile.example.json is copied once at enrollment; references/defaults.json is read by consuming skills through their own relative path, not by this skill. scripts/state_backup.py is executed from a shell, never read into context.
 
-`acos-aboutme`'s typical-call footprint is 1.59x the Signatry median (9,548 vs 5,995 tokens across 17 skills).
+`acos-aboutme`'s typical-call footprint is 1.23x the Signatry median (9,548 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 519 | 781 | 253 | 501 |
-| Tokens | 9,548 | 13,174 | 5,995 | 8,100 |
+| Lines | 519 | 781 | 280 | 501 |
+| Tokens | 9,548 | 13,174 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.8, recorded 2026-09-24).
+No version change since the last recorded snapshot (v0.8, recorded 2026-11-24).
 
 ## Findings
 

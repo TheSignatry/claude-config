@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — All four deferred files are consumed by scripts/triage.py, not by Claude. The script is executed; references/defaults.json, config.example.json and rejection_templates.yaml are opened by that script at runtime. A normal sort run reads none of them into context, so charging the full 91 KB to a typical call overstates it substantially.
 
-`acos-email-sort`'s typical-call footprint is 4.39x the Signatry median (26,300 vs 5,995 tokens across 17 skills) **[OUTLIER]**.
+`acos-email-sort`'s typical-call footprint is 3.39x the Signatry median (26,300 vs 7,752 tokens across 18 skills) **[OUTLIER]**.
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 1,483 | 1,922 | 253 | 501 |
-| Tokens | 26,300 | 33,686 | 5,995 | 8,100 |
+| Lines | 1,483 | 1,922 | 280 | 501 |
+| Tokens | 26,300 | 33,686 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.10, recorded 2026-09-24).
+No version change since the last recorded snapshot (v0.10, recorded 2026-11-24).
 
 ## Findings
 

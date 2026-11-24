@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — reference/*.md files are topic-gated (fees, figures, history, stories, products, assets, named-things); most content tasks need one or two topics, not all seven.
 
-`signatry-facts`'s typical-call footprint is 0.59x the Signatry median (3,553 vs 5,995 tokens across 17 skills).
+`signatry-facts`'s typical-call footprint is 0.46x the Signatry median (3,553 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 213 | 686 | 253 | 501 |
-| Tokens | 3,553 | 11,071 | 5,995 | 8,100 |
+| Lines | 213 | 686 | 280 | 501 |
+| Tokens | 3,553 | 11,071 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v1.4, recorded 2026-09-24).
+No version change since the last recorded snapshot (v1.4, recorded 2026-11-24).
 
 ## Findings
 

@@ -59,5 +59,9 @@
   "signatry-pdf-brand": {
     "classification": "deferred-alternatives",
     "reason": "Deferred content is one helper script plus font and logo binaries. reportlab opens the fonts and logos from disk and Claude executes the script; none of it is read into context. A typical call loads at most the script."
+  },
+  "signatry-contract-review-tech": {
+    "classification": "deferred-full-use",
+    "reason": "policy-rules.md, contract-type-profiles.md, and privacy-notice-commitments.md are marked 'Always' load in SKILL.md; standard-clauses.md loads for every Yellow/Red finding, which nearly every real contract produces; scripts/render_report.py runs on every review. Only assets/report-template.html is read by the script rather than the model, so the typical call is close to the worst case."
   }
 }

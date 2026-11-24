@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — The only deferred file is scripts/calendar_report.py, which Claude runs via Bash and never reads into context. Worst Case and Typical Call are identical for a single-file skill; this entry records that the file is executed rather than read.
 
-`acos-calendar-analysis`'s typical-call footprint is 4.29x the Signatry median (25,731 vs 5,995 tokens across 17 skills) **[OUTLIER]**.
+`acos-calendar-analysis`'s typical-call footprint is 3.32x the Signatry median (25,731 vs 7,752 tokens across 18 skills) **[OUTLIER]**.
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 1,911 | 1,911 | 253 | 501 |
-| Tokens | 25,731 | 25,731 | 5,995 | 8,100 |
+| Lines | 1,911 | 1,911 | 280 | 501 |
+| Tokens | 25,731 | 25,731 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.5, recorded 2026-09-24).
+No version change since the last recorded snapshot (v0.5, recorded 2026-11-24).
 
 ## Findings
 

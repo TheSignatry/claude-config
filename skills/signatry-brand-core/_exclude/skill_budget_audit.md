@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — Logo files are use-case-specific (light vs. dark background, full wordmark vs. quill-only) -- a build needs the one matching its context, not all of them; reference/tints.md is loaded only when a specific tint value is actually needed.
 
-`signatry-brand-core`'s typical-call footprint is 1.63x the Signatry median (9,742 vs 5,995 tokens across 17 skills).
+`signatry-brand-core`'s typical-call footprint is 1.26x the Signatry median (9,742 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 253 | 332 | 253 | 501 |
-| Tokens | 9,742 | 12,065 | 5,995 | 8,100 |
+| Lines | 253 | 332 | 280 | 501 |
+| Tokens | 9,742 | 12,065 | 7,752 | 8,100 |
 
 ## Version Delta
 
-Compared to the last recorded version (v1.2, released 2026-08-06): total lines **+0 (+0.0%)**, total tokens **+28 (+0.2%)**.
+No version change since the last recorded snapshot (v1.3, recorded 2026-11-24).
 
 ## Findings
 

@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — The only deferred file is scripts/jira_report.py, executed via Bash and never read into context. Same single-file situation as acos-calendar-analysis.
 
-`acos-jira-analysis`'s typical-call footprint is 1.72x the Signatry median (10,286 vs 5,995 tokens across 17 skills).
+`acos-jira-analysis`'s typical-call footprint is 1.33x the Signatry median (10,286 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 750 | 750 | 253 | 501 |
-| Tokens | 10,286 | 10,286 | 5,995 | 8,100 |
+| Lines | 750 | 750 | 280 | 501 |
+| Tokens | 10,286 | 10,286 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.5, recorded 2026-09-24).
+No version change since the last recorded snapshot (v0.5, recorded 2026-11-24).
 
 ## Findings
 

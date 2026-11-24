@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — references/placement-rules.md is only needed when actually placing an image, not when searching or shortlisting -- a search-only task doesn't load it at all.
 
-`signatry-photo-library`'s typical-call footprint is 0.58x the Signatry median (3,507 vs 5,995 tokens across 17 skills).
+`signatry-photo-library`'s typical-call footprint is 0.45x the Signatry median (3,507 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 252 | 279 | 253 | 501 |
-| Tokens | 3,507 | 4,182 | 5,995 | 8,100 |
+| Lines | 252 | 279 | 280 | 501 |
+| Tokens | 3,507 | 4,182 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v2.1, recorded 2026-09-24).
+No version change since the last recorded snapshot (v2.1, recorded 2026-11-24).
 
 ## Findings
 

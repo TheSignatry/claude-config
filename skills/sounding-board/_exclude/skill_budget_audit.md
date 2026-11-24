@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — Each references/*.md is a distinct audience persona; a prompt typically engages one audience, occasionally a few more for an explicit 'panel' request, but never realistically all seven at once.
 
-`sounding-board`'s typical-call footprint is 0.82x the Signatry median (4,911 vs 5,995 tokens across 17 skills).
+`sounding-board`'s typical-call footprint is 0.63x the Signatry median (4,911 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 181 | 739 | 253 | 501 |
-| Tokens | 4,911 | 18,601 | 5,995 | 8,100 |
+| Lines | 181 | 739 | 280 | 501 |
+| Tokens | 4,911 | 18,601 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.7, recorded 2026-09-24).
+No version change since the last recorded snapshot (v0.7, recorded 2026-11-24).
 
 ## Findings
 

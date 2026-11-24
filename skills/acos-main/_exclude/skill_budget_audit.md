@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-alternatives` — A run loads exactly one of the two deferred files. references/visual_system.md is read into context before authoring any artifact, as SKILL.md requires; scripts/main_plan.py is executed and never read. They are never both in context, so Typical Call should be one file rather than their sum.
 
-`acos-main`'s typical-call footprint is 1.59x the Signatry median (9,510 vs 5,995 tokens across 17 skills).
+`acos-main`'s typical-call footprint is 1.23x the Signatry median (9,510 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 541 | 690 | 253 | 501 |
-| Tokens | 9,510 | 14,044 | 5,995 | 8,100 |
+| Lines | 541 | 690 | 280 | 501 |
+| Tokens | 9,510 | 14,044 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.4, recorded 2026-09-24).
+No version change since the last recorded snapshot (v0.4, recorded 2026-11-24).
 
 ## Findings
 

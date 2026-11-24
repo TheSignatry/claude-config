@@ -13,16 +13,16 @@
 
 **Deferred usage:** `deferred-full-use` — scripts/ and references/ are sequential pipeline steps (init -> pull -> derive -> research -> merge -> render) that all run in a normal complete run, not a menu of alternatives. Two branch points exist -- hubspot_pull.py vs. references/hubspot_extraction.md for the API/connector HubSpot pull, and batch.py+playwright_fetch.py vs. api_batch_runner.py+references/research_prompt.md for interactive vs. unattended research -- but each still touches most of the deferred set, so full-use is the more honest default than alternatives.
 
-`contact-research`'s typical-call footprint is 9.49x the Signatry median (56,906 vs 5,995 tokens across 17 skills) **[OUTLIER]**.
+`contact-research`'s typical-call footprint is 7.34x the Signatry median (56,906 vs 7,752 tokens across 18 skills) **[OUTLIER]**.
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 3,360 | 3,360 | 253 | 501 |
-| Tokens | 56,906 | 56,906 | 5,995 | 8,100 |
+| Lines | 3,360 | 3,360 | 280 | 501 |
+| Tokens | 56,906 | 56,906 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v1.0, recorded 2026-09-24).
+No version change since the last recorded snapshot (v1.0, recorded 2026-11-24).
 
 ## Findings
 
