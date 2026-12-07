@@ -24,7 +24,14 @@ For every immediate subdirectory of skills/ (each a skill package), checks:
   4. A Restricted-data scan (per IT15) of every text file in the skill:
      SSNs, payment card numbers, bank/account/routing numbers, and
      credentials/keys/private-key blocks. Any hit hard-fails the build.
-     Matched values are never printed in full, only masked.
+     Matched values are never printed in full, only masked. The one
+     exception is a reviewed synthetic test value: an entry
+     {"synthetic_value": ..., "kind": "ssn"|"account"|"card", "file":
+     "tests/...", "reason": ...} in lint_allowlist.json lets that exact
+     fake value appear in that one tests/ file (repo-only; package_skill.py
+     never ships tests/). It never covers shipped files, credentials or
+     keys; any other value in the file still fails; a malformed entry is an
+     ERROR and is not honored; an unused entry is flagged as stale.
 
 Usage:
   python3 skills/lint_skills.py [--path skills] [--strict] [--json]
@@ -102,26 +109,74 @@ def mask(value):
     return value[:2] + "*" * (len(value) - 4) + value[-2:]
 
 
-def scan_restricted_data(path, text):
+def scan_restricted_data_detailed(path, text):
+    """Every Restricted-data match, one per match (not one per line), as
+    (path, lineno, rule, kind, raw_value). kind is "ssn", "account" or "card"
+    for the value types a synthetic-value exemption may cover, and None for
+    credentials and keys, which can never be exempted."""
     findings = []
     for lineno, line in enumerate(text.splitlines(), start=1):
-        if SSN_RE.search(line):
-            findings.append((path, lineno, "Possible SSN"))
+        for m in SSN_RE.finditer(line):
+            findings.append((path, lineno, "Possible SSN", "ssn", m.group()))
         if AWS_KEY_RE.search(line):
-            findings.append((path, lineno, "Possible AWS access key"))
+            findings.append((path, lineno, "Possible AWS access key", None, None))
         if PRIVATE_KEY_RE.search(line):
-            findings.append((path, lineno, "Private key block"))
+            findings.append((path, lineno, "Private key block", None, None))
         m = CREDENTIAL_RE.search(line)
         if m:
-            findings.append((path, lineno, f"Possible credential ({m.group(1)}={mask(m.group(2))})"))
-        m = BANK_ACCOUNT_RE.search(line)
-        if m:
-            findings.append((path, lineno, f"Possible bank/account number ({mask(m.group(3))})"))
+            findings.append((path, lineno, f"Possible credential ({m.group(1)}={mask(m.group(2))})", None, None))
+        for m in BANK_ACCOUNT_RE.finditer(line):
+            findings.append((path, lineno, f"Possible bank/account number ({mask(m.group(3))})", "account", m.group(3)))
         for m in CARD_SEQUENCE_RE.finditer(line):
             digits = re.sub(r"[ \-]", "", m.group())
             if 13 <= len(digits) <= 19 and luhn_ok(digits):
-                findings.append((path, lineno, f"Possible payment card number ({mask(digits)})"))
+                findings.append((path, lineno, f"Possible payment card number ({mask(digits)})", "card", digits))
     return findings
+
+
+def scan_restricted_data(path, text):
+    return [(p, n, rule) for p, n, rule, _kind, _raw in scan_restricted_data_detailed(path, text)]
+
+
+SYNTHETIC_KINDS = {"ssn", "account", "card"}
+
+
+def _digits(value):
+    return re.sub(r"\D", "", str(value))
+
+
+def parse_synthetic_exemptions(raw_entries, skill_name):
+    """Returns (exemptions list, issues list) for one skill's synthetic-value
+    entries: {"synthetic_value", "kind", "file", "reason"}.
+
+    An exemption lets one exact, known-fake value appear in one file of the
+    skill's repo-only tests/ folder (which package_skill.py never ships).
+    It never covers SKILL.md, references, scripts or any shipped file, never
+    covers credentials or keys, and any other value in the same file still
+    fails. A malformed entry is an ERROR and is not honored, because these
+    entries suppress CRITICAL findings."""
+    exemptions, issues = [], []
+    for entry in raw_entries:
+        if not (isinstance(entry, dict) and "synthetic_value" in entry):
+            continue
+        value, kind = entry.get("synthetic_value"), entry.get("kind")
+        file, reason = entry.get("file"), entry.get("reason")
+        label = f"lint_allowlist.json: synthetic_value entry for '{skill_name}'"
+        problems = []
+        if not value or not _digits(value):
+            problems.append("'synthetic_value' must be the exact value, digits included")
+        if kind not in SYNTHETIC_KINDS:
+            problems.append(f"'kind' must be one of {sorted(SYNTHETIC_KINDS)}")
+        if (not isinstance(file, str) or not file.startswith("tests/") or ".." in Path(file).parts
+                or Path(file).is_absolute()):
+            problems.append("'file' must be a path inside the skill's tests/ folder (repo-only, never packaged)")
+        if not reason or not str(reason).strip():
+            problems.append("'reason' is required (say why the value is synthetic)")
+        if problems:
+            issues.append((SEVERITY_ERROR, f"{label} ({file}): not honored -- " + "; ".join(problems)))
+            continue
+        exemptions.append({"digits": _digits(value), "kind": kind, "file": file, "used": False})
+    return exemptions, issues
 
 
 # --- Minimal frontmatter parsing (no PyYAML dependency required) -----------
@@ -463,6 +518,8 @@ def parse_allowlist_entries(raw_entries, skill_name):
     allowed_refs = set()
     issues = []
     for entry in raw_entries:
+        if isinstance(entry, dict) and "synthetic_value" in entry:
+            continue  # handled by parse_synthetic_exemptions
         if isinstance(entry, str):
             allowed_refs.add(entry)
             issues.append(
@@ -498,6 +555,10 @@ def lint_skill(skill_dir, schema, allowlist=None):
         (allowlist or {}).get(skill_dir.name, []), skill_dir.name
     )
     issues.extend(allowlist_issues)
+    exemptions, exemption_issues = parse_synthetic_exemptions(
+        (allowlist or {}).get(skill_dir.name, []), skill_dir.name
+    )
+    issues.extend(exemption_issues)
     issues.extend(check_changelog_exists(skill_dir))
     issues.extend(check_no_shipped_state(skill_dir))
     if skill_dir.name == "acos-aboutme":
@@ -565,8 +626,23 @@ def lint_skill(skill_dir, schema, allowlist=None):
             content = file_path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        for path, lineno, rule in scan_restricted_data(file_path.relative_to(skill_dir.parent), content):
+        in_skill = file_path.relative_to(skill_dir).as_posix()
+        for path, lineno, rule, kind, raw in scan_restricted_data_detailed(
+                file_path.relative_to(skill_dir.parent), content):
+            match = next((e for e in exemptions if kind and e["kind"] == kind and e["file"] == in_skill
+                          and e["digits"] == _digits(raw)), None)
+            if match:
+                match["used"] = True
+                continue
             issues.append((SEVERITY_CRITICAL, f"{path}:{lineno}: {rule}"))
+
+    for e in exemptions:
+        if not e["used"]:
+            issues.append((
+                SEVERITY_WARNING,
+                f"lint_allowlist.json: synthetic_value entry ({e['kind']}, {e['file']}) for "
+                f"'{skill_dir.name}' no longer matches anything -- remove it",
+            ))
 
     return issues
 

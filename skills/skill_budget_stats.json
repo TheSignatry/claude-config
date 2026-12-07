@@ -2,8 +2,8 @@
   "corpus": {
     "recorded_at": "2026-12-07",
     "sibling_count": 18,
-    "median_typical_lines": 252.5,
-    "median_typical_tokens": 5737.5
+    "median_typical_lines": 280.0,
+    "median_typical_tokens": 7752.5
   },
   "skills": {
     "signatry-style": [
@@ -1238,6 +1238,30 @@
           "total": {
             "lines": 57,
             "tokens": 2343
+          }
+        }
+      },
+      {
+        "version": "2.0",
+        "release_date": "2026-12-07",
+        "recorded_at": "2026-12-07",
+        "composition": {
+          "description": {
+            "lines": 1,
+            "tokens": 97
+          },
+          "body": {
+            "lines": 60,
+            "tokens": 2068
+          },
+          "deferred": {
+            "lines": 3014,
+            "tokens": 32830,
+            "file_count": 8
+          },
+          "total": {
+            "lines": 3075,
+            "tokens": 34995
           }
         }
       }

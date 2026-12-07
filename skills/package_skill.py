@@ -23,7 +23,10 @@ from pathlib import Path
 
 from lint_skills import SEVERITY_CRITICAL, SEVERITY_ERROR, lint_skill, parse_frontmatter
 
-EXCLUDE_DIR_NAMES = {"__pycache__", ".git", "_exclude"}
+# tests/ is repo-only: test suites and their synthetic fixtures are never read
+# at runtime, and lint_allowlist.json's synthetic_value exemptions are only
+# safe because the files they cover never reach a packaged zip.
+EXCLUDE_DIR_NAMES = {"__pycache__", ".git", "_exclude", "tests"}
 EXCLUDE_FILE_NAMES = {".DS_Store", ".env"}
 EXCLUDE_FILE_PREFIXES = (".env.",)
 EXCLUDE_SUFFIXES = {".zip", ".pyc"}
@@ -91,8 +94,16 @@ def main():
         print(f"{args.skill}: not a skill directory under {skills_root}", file=sys.stderr)
         return 1
 
-    issues = lint_skill(skill_dir, schema)
-    blocking = [(sev, msg) for sev, msg in issues if sev in (SEVERITY_ERROR, SEVERITY_CRITICAL)]
+    # Same allowlist lint_skills.py and final_qa.py load, so packaging judges a
+    # skill exactly as lint does (including reviewed synthetic test values).
+    allowlist_path = Path(__file__).parent / "lint_allowlist.json"
+    allowlist = {}
+    if allowlist_path.exists():
+        raw_allowlist = json.loads(allowlist_path.read_text(encoding="utf-8"))
+        allowlist = {k: v for k, v in raw_allowlist.items() if not k.startswith("_")}
+
+    issues = lint_skill(skill_dir, schema, allowlist)
+    blocking =[(sev, msg) for sev, msg in issues if sev in (SEVERITY_ERROR, SEVERITY_CRITICAL)]
     if blocking:
         print(f"[SKIP] {args.skill}: failed lint, run skills/lint_skills.py for details")
         for severity, message in blocking:

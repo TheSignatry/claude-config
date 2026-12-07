@@ -59,5 +59,9 @@
   "signatry-pdf-brand": {
     "classification": "deferred-alternatives",
     "reason": "Deferred content is one helper script plus font and logo binaries. reportlab opens the fonts and logos from disk and Claude executes the script; none of it is read into context. A typical call loads at most the script."
+  },
+  "legal-compare-signedpdf-to-draft": {
+    "classification": "deferred-alternatives",
+    "reason": "All seven scripts/*.py files are executed via Bash and never read into context; SKILL.md gives each one's command line. lc_common.py and lc_pdf.py are libraries imported by the others. A call may open one script's --help at most, so Typical Call = the largest single file, not all of them."
   }
 }

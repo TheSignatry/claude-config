@@ -4,25 +4,25 @@
 
 | Skill Section | Lines | Tokens | Notes |
 |---|---|---|---|
-| Description (frontmatter) | 1 | 108 | Always loaded, every skill, every turn (FYI — length/quality governed by lint) |
-| Body (`SKILL.md`) | 56 | 2,235 | Loaded whenever this skill triggers |
-| Deferred (`reference/`, `scripts/`, `assets/`) | 0 | 0 | No `reference/`, `scripts/`, or `assets/` files in this skill |
-| **Total** | **57** | **2,343** | Worst case if everything is read |
+| Description (frontmatter) | 1 | 97 | Always loaded, every skill, every turn (FYI — length/quality governed by lint) |
+| Body (`SKILL.md`) | 60 | 2,068 | Loaded whenever this skill triggers |
+| Deferred (`reference/`, `scripts/`, `assets/`) | 3,014 | 32,830 | Loaded only if `SKILL.md` points Claude to it (8 files) |
+| **Total** | **3,075** | **34,995** | Worst case if everything is read |
 
 ## Comparison
 
-**Deferred usage:** `deferred-full-use` (default — not yet reviewed for this skill)
+**Deferred usage:** `deferred-alternatives` — All seven scripts/*.py files are executed via Bash and never read into context; SKILL.md gives each one's command line. lc_common.py and lc_pdf.py are libraries imported by the others. A call may open one script's --help at most, so Typical Call = the largest single file, not all of them.
 
-`legal-compare-signedpdf-to-draft`'s typical-call footprint is 0.41x the Signatry median (2,343 vs 5,738 tokens across 18 skills).
+`legal-compare-signedpdf-to-draft`'s typical-call footprint is 1.38x the Signatry median (10,700 vs 7,752 tokens across 18 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 57 | 57 | 252 | 501 |
-| Tokens | 2,343 | 2,343 | 5,738 | 8,100 |
+| Lines | 907 | 3,075 | 280 | 501 |
+| Tokens | 10,700 | 34,995 | 7,752 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v1.0, recorded 2026-12-07).
+No version change since the last recorded snapshot (v2.0, recorded 2026-12-07).
 
 ## Findings
 
