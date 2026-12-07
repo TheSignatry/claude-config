@@ -187,5 +187,39 @@ class AllDayMarkerTest(unittest.TestCase):
         self.assertEqual(r["category"], "Focused production")
 
 
+def all_day(subject, show_as, summary=None):
+    e = dict(event(subject, [], start="2026-12-06T00:00:00", end="2026-12-11T00:00:00"),
+             isAllDay=True, showAs=show_as)
+    if summary:
+        e["summary"] = summary
+    return e
+
+
+class FreeEventCapacityTest(unittest.TestCase):
+    def classify(self, e):
+        return cr.classify_primary_category(e, cr.build_lookups(profile()))
+
+    def test_free_hotel_booking_is_not_capacity_unavailable(self):
+        r = self.classify(all_day("Example Hotel Downtown", "free", "Confirmation Number: 12345678"))
+        self.assertIsNone(r["category"])
+
+    def test_free_holiday_inn_booking_is_not_capacity_unavailable(self):
+        r = self.classify(all_day("Holiday Inn Example City", "free"))
+        self.assertIsNone(r["category"])
+
+    def test_free_teammate_ooo_note_is_not_capacity_unavailable(self):
+        r = self.classify(all_day("Colleague OOO", "free"))
+        self.assertIsNone(r["category"])
+
+    def test_oof_block_is_still_capacity_unavailable(self):
+        r = self.classify(all_day("PTO", "oof"))
+        self.assertEqual(r["category"], "Capacity unavailable")
+
+    def test_busy_flight_with_confirmation_is_still_capacity_unavailable(self):
+        e = event("XX123: AAA to BBB", [], start="2026-12-10T20:40:00", end="2026-12-10T22:10:00")
+        e["summary"] = "Confirmation # ABC123"
+        self.assertEqual(self.classify(e)["category"], "Capacity unavailable")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 {
   "corpus": {
-    "recorded_at": "2026-11-15",
+    "recorded_at": "2026-12-04",
     "sibling_count": 17,
     "median_typical_lines": 253,
     "median_typical_tokens": 5995
@@ -1014,6 +1014,30 @@
           "total": {
             "lines": 2039,
             "tokens": 28014
+          }
+        }
+      },
+      {
+        "version": "0.10",
+        "release_date": "2026-12-04",
+        "recorded_at": "2026-12-04",
+        "composition": {
+          "description": {
+            "lines": 1,
+            "tokens": 250
+          },
+          "body": {
+            "lines": 55,
+            "tokens": 2736
+          },
+          "deferred": {
+            "lines": 1991,
+            "tokens": 25140,
+            "file_count": 1
+          },
+          "total": {
+            "lines": 2047,
+            "tokens": 28126
           }
         }
       }

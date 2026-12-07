@@ -2,6 +2,15 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 0.10 — 2026-12-04
+
+**An event shown as free never counts as Capacity unavailable.** Found in the 7 Dec week plan and the November retrospective.
+
+- **The bug.** Hotel and rental-car bookings arrive as all-day entries shown as free. The confirmation-number rule (or the holiday keyword, for "Holiday Inn") classified them as Capacity unavailable, so a Marriott and an Avis booking for 6–11 Dec removed Monday through Thursday from the week: 120 unavailable hours, 9 working hours left, and 27 real meetings tagged as PTO interruptions. A teammate's "OOO" note, also shown as free, did the same to two October days.
+- **The fix.** `_is_capacity_unavailable` returns early for `showAs: free`, right after the out-of-office check. A free all-day entry with nobody else on it now falls to 0.9's all-day marker rule (no category, not counted). Busy flights and out-of-office blocks are unchanged.
+- **Checked against real data.** In three periods (7–13 Dec, November, October; 359 events), every free event that had been Capacity unavailable was one of these six (two in the week, four in October), and every genuine absence (PTO, holidays, TRAVEL, the Thanksgiving OOO) is shown as out-of-office. The week went from 9 to 44 working hours, October from 124 to 160, and November was unchanged. Conflicts and prep flags did not change in any period, and the new time allocation matches the hand-filtered runs used for the 7 Dec week plan and November retrospective.
+- **Tests.** Five new `test_classification` cases: a free hotel booking with a confirmation number, a free "Holiday Inn" booking, a free teammate OOO note, an out-of-office PTO block, and a busy flight with a confirmation number.
+
 ## 0.9 — 2026-11-15
 
 **Overlap minutes are the shared span, every overlapping pair is found, and all-day markers are no longer Focused production.** Found in the 15 Nov week and morning plans.

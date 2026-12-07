@@ -783,8 +783,16 @@ def _match_known_series(subject, known_series):
 
 
 def _is_capacity_unavailable(event, other_participants):
-    if (event.get("showAs") or "").lower() == "oof":
+    show_as = (event.get("showAs") or "").lower()
+    if show_as == "oof":
         return True, "showAs is out-of-office"
+    # An event shown as free does not take the owner's time, whatever its
+    # text says. Hotel and rental-car bookings arrive as free all-day entries
+    # with a confirmation number (and "Holiday Inn" matches the holiday
+    # keyword), and a teammate's "OOO" note is free too; each was blocking
+    # whole working days. Real time away is marked out-of-office above.
+    if show_as == "free":
+        return False, None
     for c in (event.get("categories") or []):
         if re.search(r"\b(pto|travel|personal)\b", c or "", re.IGNORECASE):
             return True, f"Outlook category {c!r}"
