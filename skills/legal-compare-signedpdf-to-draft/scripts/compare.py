@@ -40,10 +40,11 @@ CONTEXT = 6
 # --------------------------------------------------------------------------
 
 class PdfTok:
-    __slots__ = ("text", "sp", "page", "bbox", "conf")
+    __slots__ = ("text", "sp", "page", "bbox", "conf", "bold", "brk")
 
-    def __init__(self, text, sp, page, bbox, conf):
+    def __init__(self, text, sp, page, bbox, conf, bold=False, brk=False):
         self.text, self.sp, self.page, self.bbox, self.conf = text, sp, page, bbox, conf
+        self.bold, self.brk = bold, brk
 
 
 def _draft_vocab(doc: DocxText) -> Tuple[set, set]:
@@ -90,9 +91,11 @@ def lines_to_tokens(lines: List[lc_pdf.Line], vocab: Tuple[set, set], decisions:
             conf = min(c for c in (wd.conf, seq[i + 1][0].conf) if c is not None)
         # The (possibly rejoined) word is tokenized as one string, so
         # "bene-" + "ficiary" yields the single token "beneficiary".
+        # brk: the first token of a line that starts a paragraph (layout only).
+        starts_para = lines[li].para_break and lines[li].words[0] is wd
         for k, (tok, _, _) in enumerate(tokens_with_spans(text)):
             out.append(PdfTok(tok, (k == 0 and not first), wd.page,
-                              [wd.x0, wd.y0, wd.x1, wd.y1], conf))
+                              [wd.x0, wd.y0, wd.x1, wd.y1], conf, wd.bold, k == 0 and starts_para))
         first = False
         i += 2 if glue_next else 1
     return out
@@ -179,6 +182,36 @@ def _slide(opcodes, base: Stream, a: List[str], b: List[str]):
     return out
 
 
+def _prefer_punctuation_moves(opcodes, a: List[str], b: List[str]) -> list:
+    """When a word and a punctuation mark swap places ("30, 2021" became
+    "30 2021,"), report the punctuation as moved, not the word: the diff
+    may equally say "2021" moved, but the comma is what changed."""
+    ops = [tuple(o) for o in opcodes]
+    out, i = [], 0
+    while i < len(ops):
+        if i + 2 < len(ops) and ops[i + 1][0] == "equal":
+            x, e, y = ops[i], ops[i + 1], ops[i + 2]
+            eq = a[e[1]:e[2]]
+            if ({x[0], y[0]} == {"insert", "delete"} and len(eq) <= 2 and not any(_is_alnum(t) for t in eq)):
+                moved = (b[x[3]:x[4]] if x[0] == "insert" else a[x[1]:x[2]])
+                other = (a[y[1]:y[2]] if y[0] == "delete" else b[y[3]:y[4]])
+                if moved == other and any(_is_alnum(t) for t in moved):
+                    m, k = len(eq), len(moved)
+                    if x[0] == "insert":   # a: E X   b: X E
+                        ia, jb = x[1], x[3]
+                        out += [("delete", ia, ia + m, jb, jb), ("equal", ia + m, ia + m + k, jb, jb + k),
+                                ("insert", ia + m + k, ia + m + k, jb + k, jb + k + m)]
+                    else:                  # a: X E   b: E X
+                        ia, jb = x[1], x[3]
+                        out += [("insert", ia, ia, jb, jb + m), ("equal", ia, ia + k, jb + m, jb + m + k),
+                                ("delete", ia + k, ia + k + m, jb + m + k, jb + m + k)]
+                    i += 3
+                    continue
+        out.append(ops[i])
+        i += 1
+    return out
+
+
 _CURRENCY = set("$€£¥")
 _NUM_PUNCT = set(".,/:-")
 
@@ -242,6 +275,38 @@ def _expand_to_words(opcodes, a: List[str], b: List[str], a_sp: List[bool], b_sp
     return [tuple(m) for m in merged]
 
 
+COALESCE_MAX_EQUAL = 3
+
+
+def _coalesce(opcodes: list) -> list:
+    """Join changes separated by a few coincidentally equal tokens.
+
+    A new section that replaces "The rest of this page is intentionally left
+    blank" shares words like "the", "of" and "this" with it; a word diff
+    matches them and shreds one replacement into many interleaved pieces.
+    Like diff-match-patch's semantic cleanup, an equal run of at most 3
+    tokens is absorbed when both changes around it are at least three times
+    as long as the run. Small separate edits ("$5,000 within 30 days" to
+    "$7,500 within 45 days") stay separate. Tokens absorbed are equal on
+    both sides, so the result is still exact.
+    """
+    changes = [list(o) for o in opcodes if o[0] != "equal"]
+    size = lambda c: max(c[2] - c[1], c[4] - c[3])  # noqa: E731
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(changes) - 1):
+            x, y = changes[i], changes[i + 1]
+            gap = y[1] - x[2]
+            if gap == y[3] - x[4] and 0 < gap <= COALESCE_MAX_EQUAL and min(size(x), size(y)) >= 3 * gap:
+                x[2], x[4] = y[2], y[4]
+                x[0] = "replace" if (x[2] > x[1] and x[4] > x[3]) else ("delete" if x[2] > x[1] else "insert")
+                del changes[i + 1]
+                merged = True
+                break
+    return [tuple(c) for c in changes]
+
+
 def _paragraph_opcodes(base: Stream, a: List[str], other: Stream, b: List[str]) -> list:
     """Word-to-Word opcodes: match paragraphs first, then words inside each
     matched pair, as Word's own Compare does. A paragraph present on only
@@ -298,6 +363,7 @@ def build_hunks(stream_name: str, base: Stream, base_texts: List[str],
                 opcodes: Optional[list] = None) -> List[dict]:
     if opcodes is None:
         opcodes = SequenceMatcher(None, base_texts, target_texts, autojunk=False).get_opcodes()
+    opcodes = _prefer_punctuation_moves(opcodes, base_texts, target_texts)
     opcodes = _slide(opcodes, base, base_texts, target_texts)
 
     def same_para(i, j):
@@ -307,6 +373,7 @@ def build_hunks(stream_name: str, base: Stream, base_texts: List[str],
 
     opcodes = _expand_to_words(opcodes, base_texts, target_texts,
                                [t.space_before for t in base.tokens], target_sp, same_para)
+    opcodes = _coalesce(opcodes)
     hunks = []
     hid = start_id
     for op, a0, a1, b0, b1 in opcodes:
@@ -325,6 +392,7 @@ def build_hunks(stream_name: str, base: Stream, base_texts: List[str],
             "new_text": _render(target_texts[b0:b1], target_sp[b0:b1]),
             "old_tokens": base_texts[a0:a1],
             "new_tokens": [{"t": t, "sp": sp} for t, sp in zip(target_texts[b0:b1], target_sp[b0:b1])],
+            "target_span": [b0, b1],
             "old_positions": [_pos(t) for t in old],
             "anchor_before": _pos(before) if before else None,
             "anchor_after": _pos(after) if after else None,
@@ -349,6 +417,7 @@ def build_hunks(stream_name: str, base: Stream, base_texts: List[str],
         after = [(t.text, t.space_before) for t in ca]
         old_side = [(t.text, t.space_before) for t in old]
         new_side = list(zip(target_texts[b0:b1], target_sp[b0:b1]))
+        h["ctx_before"], h["ctx_after"] = before, after
         h["old_phrase"] = _phrase(before, old_side, after)
         h["new_phrase"] = _phrase(before, new_side, after)
         h["old_display"] = _phrase(before, old_side, after, bold=True)
@@ -366,6 +435,14 @@ def build_hunks(stream_name: str, base: Stream, base_texts: List[str],
             confs = [m.conf for m in target_meta[b0:b1] if m.conf is not None]
             h["min_ocr_confidence"] = min(confs) if confs else None
             h["uncertain"] = bool(confs) and min(confs) < lc_pdf.LOW_CONFIDENCE
+            # Layout of the new text as printed: bold words and paragraph
+            # starts, so the builder can insert real paragraphs.
+            for nt, m in zip(h["new_tokens"], target_meta[b0:b1]):
+                if m.bold:
+                    nt["b"] = True
+                if m.brk:
+                    nt["brk"] = True
+            h["paragraphs"] = 1 + sum(1 for nt in h["new_tokens"][1:] if nt.get("brk"))
         if h["touches_autonumber"] and all(not t.editable for t in old):
             h["suggested"] = "formatting"
         if h["involves_masked"]:
@@ -407,6 +484,28 @@ def _stop_check(texts: List[Tuple[str, str]]) -> List[str]:
 # Modes
 # --------------------------------------------------------------------------
 
+SPACING_RES = [
+    re.compile(r"\b\d{1,2}\s*/\s*\d{1,2}\s*/\s*\d{2,4}\b"),        # 12/2/ 2026
+    re.compile(r"[$€£]\s+\d"),                                        # $ 1,000
+    re.compile(r"[$€£]\s?\d{1,3}(?:\s?,\s?\d{3})+(?:\s?\.\s?\d{2})?"),  # $1, 000.00
+]
+
+
+def _spacing_anomalies(lines: List[lc_pdf.Line], doc: DocxText) -> List[dict]:
+    """Dates and amounts printed with a stray space ("12/2/ 2026"). The
+    comparison ignores spacing, so these are listed for review instead. Only
+    the date or amount itself is recorded, never the surrounding text."""
+    draft = " ".join(p.text for ps in doc.paragraphs.values() for p in ps)
+    out = []
+    for ln in lines:
+        for rx in SPACING_RES:
+            for m in rx.finditer(ln.text):
+                val = m.group()
+                if " " in val and not any(o["text"] == val and o["page"] == ln.page for o in out):
+                    out.append({"page": ln.page, "text": val, "same_in_draft": val in draft})
+    return out
+
+
 def _review_fields() -> dict:
     return {"signature_exceptions": [], "fill_ins": [], "comments": [], "review_notes": ""}
 
@@ -433,6 +532,7 @@ def compare_signed(args) -> int:
     lc_pdf.classify_regions(pages, doc.section_margins(), has_header, footer_text)
     notes = doc.note_streams()
     note_lines = lc_pdf.assign_footnotes(pages, [n for _, n, _ in notes if n])
+    bold_known = lc_pdf.mark_bold(pdf, pages)
 
     vocab = _draft_vocab(doc)
     hyphen = []
@@ -442,6 +542,7 @@ def compare_signed(args) -> int:
     # Body
     body = doc.body()
     body_lines = [ln for p in pages for ln in p.lines if ln.region == "body"]
+    lc_pdf.mark_paragraph_breaks(body_lines, {p.number: p.width for p in pages})
     pdf_body = lines_to_tokens(body_lines, vocab, hyphen)
     base_t = _masked(body.texts(), kinds)
     tgt_t = _masked([t.text for t in pdf_body], kinds)
@@ -509,6 +610,8 @@ def compare_signed(args) -> int:
         "draft_existing_revisions": rev,
         "masked": kinds,
         "hyphenation": hyphen,
+        "bold_detected": bold_known,
+        "spacing_anomalies": _spacing_anomalies(body_lines, doc),
         "ignored": ignored,
         "notes_not_found_in_pdf": unmatched_notes,
         "hunks": hunks,

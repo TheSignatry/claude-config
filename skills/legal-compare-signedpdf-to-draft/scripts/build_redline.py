@@ -145,13 +145,19 @@ class Redliner:
             d.append(run)
             parent.insert(idx, d)
 
-    def _new_run(self, text: str, template_run: Optional[ET.Element], bold: bool) -> ET.Element:
+    def _new_run(self, text: str, template_run: Optional[ET.Element], bold: Optional[bool]) -> ET.Element:
+        """bold: True adds bold, False removes it (layout read from the PDF),
+        None keeps whatever the template run has."""
         r = ET.Element(w("r"))
         rpr = None
         if template_run is not None and template_run.find(w("rPr")) is not None:
             rpr = copy.deepcopy(template_run.find(w("rPr")))
             for bad in ("ins", "del", "rPrChange", "vanish", "webHidden"):
                 for el in rpr.findall(w(bad)):
+                    rpr.remove(el)
+        if bold is False and rpr is not None:
+            for tag in ("b", "bCs"):
+                for el in rpr.findall(w(tag)):
                     rpr.remove(el)
         if bold:
             if rpr is None:
@@ -166,7 +172,7 @@ class Redliner:
         t.set(f"{{{XML_NS}}}space", "preserve")
         return r
 
-    def insert_text(self, para, pos: int, text: str, bold: bool) -> None:
+    def insert_text(self, para, pos: int, text: str, bold: Optional[bool], runs=None) -> None:
         p = para.element
         self._split_at(para, pos)
         _, chars = self._chars(para)
@@ -177,7 +183,8 @@ class Redliner:
             anchor = chars[pos - 1].run
         elif pos < len(chars) and chars[pos] is not None and chars[pos].run is not None:
             anchor, after = chars[pos].run, False
-        ins.append(self._new_run(text, anchor, bold))
+        for rt, rb in (runs or [(text, bold)]):
+            ins.append(self._new_run(rt, anchor, rb))
         if anchor is None:
             ppr = p.find(w("pPr"))
             p.insert(1 if ppr is not None else 0, ins)
@@ -203,8 +210,9 @@ class Redliner:
         rpr.insert(0, self._rev("del"))
 
     def insert_paragraph_after(self, p: ET.Element, part_root: ET.Element, text: str,
-                               template_run: Optional[ET.Element], bold: bool,
-                               ppr_xml: Optional[str] = None) -> ET.Element:
+                               template_run: Optional[ET.Element], bold: Optional[bool],
+                               ppr_xml: Optional[str] = None, runs=None,
+                               style_from: Optional[ET.Element] = None) -> ET.Element:
         """A new paragraph after p, its mark and text both tracked as inserted.
 
         ppr_xml (template mode) is the draft paragraph's own properties, so
@@ -223,7 +231,7 @@ class Redliner:
             new_p.append(ppr)
         else:
             ppr = ET.SubElement(new_p, w("pPr"))
-            old_ppr = p.find(w("pPr"))
+            old_ppr = (style_from if style_from is not None else p).find(w("pPr"))
             if old_ppr is not None and old_ppr.find(w("pStyle")) is not None:
                 ppr.append(copy.deepcopy(old_ppr.find(w("pStyle"))))
             numpr = ET.SubElement(ppr, w("numPr"))
@@ -235,9 +243,10 @@ class Redliner:
         for el in rpr.findall(w("ins")) + rpr.findall(w("del")):
             rpr.remove(el)
         rpr.insert(0, self._rev("ins"))
-        if text:
+        if text or runs:
             ins = self._rev("ins")
-            ins.append(self._new_run(text, template_run, bold))
+            for rt, rb in (runs or [(text, bold)]):
+                ins.append(self._new_run(rt, template_run, rb))
             new_p.append(ins)
         parent.insert(list(parent).index(p) + 1, new_p)
         return new_p
@@ -311,6 +320,47 @@ def _render_new(tokens: List[dict]) -> str:
     return s
 
 
+def segments(h: dict, explicit_bold: bool) -> List[dict]:
+    """Split a hunk's new text into the paragraphs the PDF prints it as.
+
+    Each segment is {"starts": True if the PDF starts a paragraph at its
+    first token, "runs": [(text, bold)]}. Runs follow the PDF's bold words;
+    bold is True/False when the PDF's fonts were read (explicit_bold),
+    otherwise True/None (None keeps the surrounding formatting). A manual
+    --bold makes every run bold.
+    """
+    segs: List[dict] = []
+    for i, t in enumerate(h["new_tokens"]):
+        if not segs or (i and t.get("brk")):
+            segs.append({"starts": bool(t.get("brk")), "tokens": []})
+        segs[-1]["tokens"].append(t)
+    for seg in segs:
+        runs: List[list] = []
+        for k, t in enumerate(seg["tokens"]):
+            b = True if (h.get("bold") or t.get("b")) else (False if explicit_bold else None)
+            piece = (" " if t["sp"] and k else "") + t["t"]
+            if runs and runs[-1][1] == b:
+                runs[-1][0] += piece
+            else:
+                runs.append([piece, b])
+        seg["runs"] = [tuple(r) for r in runs]
+        seg["text"] = "".join(r[0] for r in runs)
+        del seg["tokens"]
+    return segs
+
+
+def _host_fully_deleted(ops: dict, key, host) -> bool:
+    label = len(host.label) + 1 if host.label else 0
+    toks = [t for t in tokens_with_spans(host.text) if t[1] >= label]
+    return bool(toks) and any(o[2] == "del" and o[0] <= toks[0][1] and o[3] >= toks[-1][2]
+                              for o in ops.get(key, []))
+
+
+def _at_para_end(para, pos: int) -> bool:
+    toks = tokens_with_spans(para.text)
+    return not toks or toks[-1][2] <= pos
+
+
 def plan_and_apply(diff: dict, base_path: Path, out_path: Path, author: str, date: str,
                    allow_existing_revisions: bool = False) -> dict:
     hunks = diff["hunks"]
@@ -340,6 +390,9 @@ def plan_and_apply(diff: dict, base_path: Path, out_path: Path, author: str, dat
         for para in plist:
             paras_text[(part, para.index)] = para
 
+    explicit_bold = bool(diff.get("bold_detected"))
+    layout_fallbacks: List[str] = []
+    order = 0
     for h in changes:
         olds = h["old_positions"]
         text = _render_new(h["new_tokens"])
@@ -348,6 +401,22 @@ def plan_and_apply(diff: dict, base_path: Path, out_path: Path, author: str, dat
             by_para.setdefault((pos[0], pos[1]), []).append(pos)
         keys = list(by_para)
         insert_at = None
+        # Signed mode: new text the PDF prints as several paragraphs (an
+        # added section) is inserted as real paragraphs, not run together.
+        segs = segments(h, explicit_bold) if (text and diff["mode"] == "signed" and
+                                             not h.get("new_paragraph")) else []
+        all_new = False
+        if keys and len(segs) > 1:
+            x = paras_text[keys[0]]
+            x_label = len(x.label) + 1 if x.label else 0
+            xs = min(p[2] for p in by_para[keys[0]])
+            x_toks = [t for t in tokens_with_spans(x.text) if t[1] >= x_label]
+            x_full = bool(x_toks) and xs <= x_toks[0][1] and max(p[3] for p in by_para[keys[0]]) >= x_toks[-1][2]
+            x_last = x.index == len(rl.doc.paragraphs[keys[0][0]]) - 1
+            # A wholly replaced, unnumbered paragraph gives way entirely, so
+            # the new section doesn't inherit its formatting ("The rest of
+            # this page is intentionally left blank" is often centred).
+            all_new = x_full and not x.label and not x_last
         for k_i, key in enumerate(keys):
             para = paras_text[key]
             label_len = len(para.label) + 1 if para.label else 0
@@ -357,7 +426,7 @@ def plan_and_apply(diff: dict, base_path: Path, out_path: Path, author: str, dat
             fully = bool(para_toks) and s <= para_toks[0][1] and e >= para_toks[-1][2]
             # A fully deleted paragraph loses its mark too (it merges away),
             # unless the hunk's replacement text is going into it.
-            keep_mark = k_i == 0 and bool(text)
+            keep_mark = k_i == 0 and bool(text) and not all_new
             if s < label_len:
                 if not fully:
                     raise BuildError(f"hunk {h['id']} edits the automatic number at {h['location']}; "
@@ -386,11 +455,45 @@ def plan_and_apply(diff: dict, base_path: Path, out_path: Path, author: str, dat
                 insert_at = (key, e)
         if not text:
             continue
+        order += 1
+        if segs and keys and len(segs) > 1:
+            key, pos = insert_at
+            host = paras_text[key]
+            if all_new:
+                prev = rl.doc.paragraphs[key[0]][host.index - 1] if host.index else host
+                new_paras.append((key, order, [{"runs": sg["runs"], "text": sg["text"]} for sg in segs],
+                                  None, prev.element))
+                continue
+            if key in rl.mark_deleted or _at_para_end(host, pos) or not any(
+                    t[1] >= pos for t in tokens_with_spans(host.text)):
+                rest = segs[1:]
+                if segs[0]["starts"] and key not in rl.mark_deleted and not _host_fully_deleted(ops, key, host):
+                    rest = segs
+                else:
+                    ops.setdefault(key, []).append((pos, 1, "ins", segs[0]["text"], None, segs[0]["runs"]))
+                new_paras.append((key, order, [{"runs": sg["runs"], "text": sg["text"]} for sg in rest], None, None))
+                continue
+            layout_fallbacks.append(h["id"])
         if insert_at is None:  # pure insertion
             before, after = h.get("anchor_before"), h.get("anchor_after")
+            if segs and before and (len(segs) > 1 or segs[0]["starts"]):
+                key = (before[0], before[1])
+                if _at_para_end(paras_text[key], before[3]):
+                    rest = segs
+                    if not segs[0]["starts"]:
+                        lead = " " if h["new_tokens"][0]["sp"] else ""
+                        runs0 = list(segs[0]["runs"])
+                        runs0[0] = (lead + runs0[0][0], runs0[0][1])
+                        ops.setdefault(key, []).append((before[3], 1, "ins", lead + segs[0]["text"], None, runs0))
+                        rest = segs[1:]
+                    new_paras.append((key, order, [{"runs": sg["runs"], "text": sg["text"]} for sg in rest],
+                                      None, None))
+                    continue
+                if len(segs) > 1:
+                    layout_fallbacks.append(h["id"])
             if h.get("new_paragraph") and before:
-                new_paras.append(((before[0], before[1]), h.get("new_paragraphs") or
-                                  [{"text": text, "ppr": None, "rpr": None}], h.get("bold", False)))
+                new_paras.append(((before[0], before[1]), order, h.get("new_paragraphs") or
+                                  [{"text": text, "ppr": None, "rpr": None}], h.get("bold") or None, None))
                 continue
             if before:  # after the preceding token (end of its paragraph at a boundary)
                 key = (before[0], before[1])
@@ -402,7 +505,7 @@ def plan_and_apply(diff: dict, base_path: Path, out_path: Path, author: str, dat
             continue
         key, s = insert_at
         if h.get("new_paragraph"):
-            new_paras.append((key, [{"text": text, "ppr": None, "rpr": None}], h.get("bold", False)))
+            new_paras.append((key, order, [{"text": text, "ppr": None, "rpr": None}], h.get("bold") or None, None))
         else:
             ops.setdefault(key, []).append((s, 1, "ins", text, h.get("bold", False)))
 
@@ -413,12 +516,16 @@ def plan_and_apply(diff: dict, base_path: Path, out_path: Path, author: str, dat
             if op[2] == "del":
                 rl.delete_range(para, op[0], op[3])
             else:
-                rl.insert_text(para, op[0], op[3], op[4])
+                rl.insert_text(para, op[0], op[3], op[4], op[5] if len(op) > 5 else None)
     for key in rl.mark_deleted:
         rl.delete_mark(paras_text[key].element)
-    for key, specs, bold in sorted(new_paras, key=lambda x: -x[0][1]):
+    # Bottom-up, and later hunks first at the same paragraph, so each
+    # hunk's paragraphs land in document order.
+    for key, _order, specs, bold, style_from in sorted(new_paras, key=lambda x: (-x[0][1], -x[1])):
         para = paras_text[key]
-        runs = para.element.findall(f".//{w('r')}")
+        src = style_from if style_from is not None else para.element
+        runs = [r for r in src.findall(f".//{w('r')}") if r.find(w("t")) is not None] or \
+            src.findall(f".//{w('r')}")
         anchor = para.element
         for spec in specs:
             template_run = runs[-1] if runs else None
@@ -426,7 +533,7 @@ def plan_and_apply(diff: dict, base_path: Path, out_path: Path, author: str, dat
                 template_run = ET.Element(w("r"))
                 template_run.append(parse_xml(spec["rpr"].encode("utf-8")))
             anchor = rl.insert_paragraph_after(anchor, pkg.root(key[0]), spec["text"], template_run,
-                                               bold, spec.get("ppr"))
+                                               bold, spec.get("ppr"), spec.get("runs"), style_from)
 
     # Comments: per-hunk comments and free-standing ones anchored by text.
     comment_count = 0
@@ -457,7 +564,9 @@ def plan_and_apply(diff: dict, base_path: Path, out_path: Path, author: str, dat
     rl.set_all_markup()
     pkg.save(out_path)
     return {"output": str(out_path), "changes_applied": len(changes), "comments": comment_count,
-            "paragraph_marks_deleted": len(rl.mark_deleted), "paragraphs_inserted": len(new_paras)}
+            "paragraph_marks_deleted": len(rl.mark_deleted),
+            "paragraphs_inserted": sum(len(x[2]) for x in new_paras),
+            "layout_fallbacks": layout_fallbacks}
 
 
 def main(argv=None) -> int:
@@ -479,8 +588,13 @@ def main(argv=None) -> int:
     except BuildError as exc:
         print(f"REFUSED: {exc}")
         return 1
+    fallbacks = summary.pop("layout_fallbacks")
     for k, v in summary.items():
         print(f"{k}: {v}")
+    if fallbacks:
+        print(f"LAYOUT: hunks {', '.join(fallbacks)} add several paragraphs in the middle of an existing "
+              "paragraph, so they were inserted as running text. Add a --comment on each saying the PDF "
+              "prints them as separate paragraphs.")
     print("Next: run proof.py on this file before delivering it.")
     return 0
 

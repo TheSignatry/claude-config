@@ -1264,6 +1264,30 @@
             "tokens": 34995
           }
         }
+      },
+      {
+        "version": "2.1",
+        "release_date": "2026-12-07",
+        "recorded_at": "2026-12-07",
+        "composition": {
+          "description": {
+            "lines": 1,
+            "tokens": 97
+          },
+          "body": {
+            "lines": 62,
+            "tokens": 2330
+          },
+          "deferred": {
+            "lines": 3498,
+            "tokens": 39169,
+            "file_count": 8
+          },
+          "total": {
+            "lines": 3561,
+            "tokens": 41596
+          }
+        }
       }
     ]
   }

@@ -14,7 +14,10 @@ Checks, all against the same normalizer and tokenizer compare.py used:
      remain are hunks classified as something other than "change"
      (signature, handwriting, formatting, extraction_error, moved,
      restricted_excluded). Template mode: none may remain except
-     restricted_excluded.
+     restricted_excluded. A hunk corrected with classify.py --correct is
+     checked against the corrected text (what the page image shows), not
+     the misread extraction; the original reading must still be at the
+     recorded position, or the correction is refused.
   4. --render: the best visual check available. LibreOffice converts the
      redline to PDF for the visual check of changed pages; without it (or if
      it fails to start) Pandoc writes <redline>.markup.md with every
@@ -46,6 +49,46 @@ def _residuals(a: List[str], b: List[str]) -> List[Tuple[tuple, tuple]]:
 
 def _m(tokens: List[str]) -> List[str]:
     return mask_tokens(tokens)[0]
+
+
+def expected_streams(diff: dict) -> Tuple[dict, dict, List[str]]:
+    """What accept-all must produce, per stream, built exactly from the
+    target and the recorded spans: each hunk not applied ("signature",
+    "moved" ...) puts the base's own tokens back at its span, and each
+    --correct puts in the corrected text. No re-alignment, so a repeated
+    phrase or a moved paragraph can't be matched differently from the way
+    compare.py matched it. Returns (expected, counts of non-change hunks,
+    problems). Streams whose hunks lack spans (page headers, diffs made
+    before 2.1) are left out and judged by residuals instead."""
+    tgt = diff["target_streams"]
+    mode = diff["mode"]
+    problems = []
+    by_stream: dict = {}
+    for h in diff["hunks"]:
+        by_stream.setdefault(h["stream"], []).append(h)
+    expected, counts = {}, {}
+    for stream, hs in by_stream.items():
+        toks = tgt.get(stream)
+        if not isinstance(toks, list) or any(h.get("target_span") is None for h in hs):
+            continue
+        toks = list(toks)
+        n = 0
+        for h in sorted(hs, key=lambda x: -x["target_span"][0]):
+            b0, b1 = h["target_span"]
+            reading = _m([t["t"] for t in (h.get("pdf_reading") or {"tokens": h["new_tokens"]})["tokens"]])
+            if toks[b0:b1] != reading:
+                problems.append(f"{h['id']}: its text is not at its recorded position in the target "
+                                "(re-run compare.py and classify again)")
+                continue
+            cls = h.get("classification")
+            kept_out = cls in NON_CHANGE and (mode == "signed" or cls == "restricted_excluded")
+            if kept_out:
+                toks[b0:b1] = _m(list(h["old_tokens"]))
+                n += 1
+            elif h.get("corrected"):
+                toks[b0:b1] = _m([t["t"] for t in h["new_tokens"]])
+        expected[stream], counts[stream] = toks, n
+    return expected, counts, problems
 
 
 def check_structure(pkg: DocxPackage, author: str) -> List[str]:
@@ -138,11 +181,17 @@ def proof(diff: dict, redline: Path, render: bool = False) -> Tuple[bool, List[s
             allowed.setdefault(h["stream"].split(":", 1)[0] if h["stream"].startswith("header:") else h["stream"],
                                Counter())[key] += 1
     tgt = diff["target_streams"]
-    unexplained = []
+    exact, exact_counts, span_problems = expected_streams(diff)
+    unexplained = list(span_problems)
     explained = 0
 
     def judge(stream_key: str, got: List[str], want: List[str], unlimited=False):
         nonlocal explained
+        if stream_key in exact:  # exact check: no alignment involved
+            for a, b in _residuals(_m(got), exact[stream_key]):
+                unexplained.append(f"{stream_key}: redline [{' '.join(a)}] vs expected [{' '.join(b)}]")
+            explained += exact_counts[stream_key]
+            return
         pool = allowed.get(stream_key, Counter())
         for a, b in _residuals(_m(got), want):
             if pool[(a, b)] > 0 or (unlimited and (a, b) in pool):

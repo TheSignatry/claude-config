@@ -34,6 +34,7 @@ class Word:
     x1: float
     y1: float
     conf: Optional[float] = None   # None = text layer (no confidence)
+    bold: bool = False             # from pdftohtml's font data (text layer only)
 
 
 @dataclass
@@ -42,6 +43,7 @@ class Line:
     words: List[Word]
     region: str = "body"           # body | header | footer | note | noise
     reason: str = ""
+    para_break: bool = False       # this line starts a new paragraph (see mark_paragraph_breaks)
 
     @property
     def text(self) -> str:
@@ -247,3 +249,126 @@ def assign_footnotes(pages: List[Page], note_numbers: List[int]) -> Dict[int, Li
                 ln.region = "note"
                 found[current].append(ln)
     return found
+
+
+# --------------------------------------------------------------------------
+# Layout: bold words and paragraph starts
+# --------------------------------------------------------------------------
+
+_FRAG_RE = re.compile(r'<text top="([\d.-]+)" left="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"[^>]*>(.*?)</text>', re.S)
+_HTML_PAGE_RE = re.compile(r'<page number="(\d+)"[^>]*>(.*?)</page>', re.S)
+_TAG_RE = re.compile(r"</?[a-z]+[^>]*>")
+
+
+def _fragment_words(inner: str) -> List[tuple]:
+    """(word, bold) for each whitespace-separated word of one pdftohtml
+    text fragment, following its <b> tags."""
+    out, bold = [], False
+    for piece in re.split(r"(</?b>)", inner):
+        if piece == "<b>":
+            bold = True
+        elif piece == "</b>":
+            bold = False
+        else:
+            for wd in html.unescape(_TAG_RE.sub("", piece)).split():
+                out.append((wd, bold))
+    return out
+
+
+def mark_bold(pdf: Path, pages: List[Page]) -> bool:
+    """Set Word.bold from pdftohtml -xml (part of poppler). Optional: returns
+    False and leaves every word non-bold when pdftohtml is missing or fails.
+    OCR pages have no font data and stay non-bold."""
+    if not which("pdftohtml"):
+        return False
+    res = run(["pdftohtml", "-xml", "-i", "-zoom", "1", "-stdout", "-q", str(pdf)])
+    if res.returncode != 0:
+        return False
+    frags: Dict[int, list] = {}
+    for pm in _HTML_PAGE_RE.finditer(res.stdout):
+        n = int(pm.group(1))
+        for fm in _FRAG_RE.finditer(pm.group(2)):
+            top, left, width, height = map(float, fm.group(1, 2, 3, 4))
+            words = _fragment_words(fm.group(5))
+            if any(b for _, b in words):
+                frags.setdefault(n, []).append((left, top, left + width, top + height, words))
+    for page in pages:
+        if page.method != "text" or page.number not in frags:
+            continue
+        for ln in page.lines:
+            for wd in ln.words:
+                cx, cy = (wd.x0 + wd.x1) / 2, (wd.y0 + wd.y1) / 2
+                for x0, y0, x1, y1, words in frags[page.number]:
+                    if x0 - 1 <= cx <= x1 + 1 and y0 - 2 <= cy <= y1 + 2:
+                        if all(b for _, b in words):
+                            wd.bold = True
+                        else:  # mixed fragment: match the word by its text
+                            wd.bold = any(b and t == wd.text for t, b in words)
+                        break
+    return True
+
+
+NUMBERING_RE = re.compile(r"^(?:\(?\d{1,3}(?:\.\d{1,3})*[.)]|\(\w{1,4}\)|[A-Z][.)]|"
+                          r"(?:Section|SECTION|Article|ARTICLE)\s+[\dIVXLC]+\b)")
+_TERMINAL = tuple('.:;!?"”)]')
+
+
+def mark_paragraph_breaks(lines: List[Line], page_widths: Optional[Dict[int, float]] = None) -> None:
+    """Mark the lines (body text, in reading order) that start a paragraph.
+
+    A PDF has no paragraph marks, so this reads the layout the way a person
+    does. A line starts a paragraph when, relative to the line before it:
+      * the vertical gap is clearly larger than ordinary line spacing;
+      * the previous line ended early: the first word of this line would
+        have fit on it, so the line break was deliberate (a paragraph end,
+        heading or signature-block line), not wrapping;
+      * it begins with a paragraph number ("3.", "1.2", "(a)", "Section 4")
+        and the previous line is short or ends a sentence;
+      * it is indented and the previous line ends a sentence.
+    Used only to lay out inserted text; it never affects what is compared.
+    """
+    by_page: Dict[int, List[Line]] = {}
+    for ln in lines:
+        by_page.setdefault(ln.page, []).append(ln)
+    # Text edges come from the fuller pages, so a sparse page (a signature
+    # page of short lines) is still measured against the real margins.
+    full = [ls for ls in by_page.values() if len(ls) >= 5]
+    measured = bool(full)
+    full = full or list(by_page.values())
+    doc_left = min(min(wd.x0 for wd in ln.words) for ls in full for ln in ls) if full else 0.0
+    doc_right = max(max(wd.x1 for wd in ln.words) for ls in full for ln in ls) if full else 0.0
+    edges = {}
+    for n, ls in by_page.items():
+        left = min([doc_left] + [min(wd.x0 for wd in ln.words) for ln in ls])
+        right = max([doc_right] + [max(wd.x1 for wd in ln.words) for ln in ls])
+        if not measured and page_widths and n in page_widths:  # too few lines: mirror the left margin
+            right = max(right, page_widths[n] - left)
+        gaps = sorted(b_top - a_bot for a_bot, b_top in
+                      ((max(wd.y1 for wd in a.words), min(wd.y0 for wd in b.words)) for a, b in zip(ls, ls[1:]))
+                      if b_top - a_bot > -2)
+        line_gap = gaps[len(gaps) // 5] if gaps else 0.0
+        heights = sorted(max(wd.y1 for wd in ln.words) - min(wd.y0 for wd in ln.words) for ln in ls)
+        edges[n] = (left, right, line_gap, heights[len(heights) // 2])
+    prev = None
+    for ln in lines:
+        if prev is None:
+            ln.para_break = True
+            prev = ln
+            continue
+        left, right, line_gap, height = edges[ln.page]
+        p_left, p_right, _, _ = edges[prev.page]
+        p_text, text = prev.text.strip(), ln.text.strip()
+        first = ln.words[0]
+        room = p_right - max(wd.x1 for wd in prev.words)
+        p_short = room > (first.x1 - first.x0) + 0.5 * height
+        p_ends = p_text.endswith(_TERMINAL)
+        p_heading = p_short and (all(wd.bold for wd in prev.words) or
+                                 (p_text.upper() == p_text and any(c.isalpha() for c in p_text)))
+        gap_break = False
+        if ln.page == prev.page:
+            gap = min(wd.y0 for wd in ln.words) - max(wd.y1 for wd in prev.words)
+            gap_break = gap > line_gap + 0.3 * height and gap > 0
+        numbered = bool(NUMBERING_RE.match(text))
+        indented = min(wd.x0 for wd in ln.words) > left + 12
+        ln.para_break = gap_break or p_short or p_heading or ((numbered or indented) and p_ends)
+        prev = ln

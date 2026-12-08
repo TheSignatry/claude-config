@@ -4,7 +4,8 @@
              header="Grant Agreement", footer="Confidential",
              footnotes={1: ["1 Net of expenses."]}, scanned_pages={2})
 
-Each page is a list of paragraphs; long paragraphs are wrapped. A page in
+Each page is a list of paragraphs; long paragraphs are wrapped, and one
+starting with "**" is set in bold (the marker is not printed). A page in
 scanned_pages is rasterized (pdftoppm, 200 dpi) and re-embedded as an image
 with no text layer, like a scanned counterpart signature page.
 """
@@ -42,10 +43,13 @@ def _draw_pages(c, pages, header, footer, footnotes, columns_page=None, wrap=95)
         else:
             y = H - MARGIN - 12
             for p in paras:
-                for line in textwrap.wrap(p, wrap, break_on_hyphens=False) or [""]:
+                bold = p.startswith("**")
+                c.setFont("Times-Bold" if bold else "Times-Roman", 11)
+                for line in textwrap.wrap(p[2:] if bold else p, wrap, break_on_hyphens=False) or [""]:
                     c.drawString(MARGIN, y, line)
                     y -= LEADING
                 y -= 4
+            c.setFont("Times-Roman", 11)
         notes = (footnotes or {}).get(n, [])
         y = MARGIN + 10 + LEADING * (len(notes) - 1)
         c.setFont("Times-Roman", 9)

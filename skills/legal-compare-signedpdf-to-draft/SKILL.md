@@ -1,7 +1,7 @@
 ---
 name: legal-compare-signedpdf-to-draft
 description: Compares signed PDF agreements to their editable Word drafts, then redlines the drafts against current Word templates, producing tracked-change redlines in All Markup, a change list and an attorney email summary. Use when someone uploads signed PDFs with Word drafts or templates, asks if a signed document matches its draft, what changed before signing, or for a redline against a template.
-version: "2.0"
+version: "2.1"
 release_date: "2026-12-07"
 ---
 
@@ -15,7 +15,7 @@ The user should not need to give any further instructions. If they upload the fi
 
 The scripts in `scripts/` do everything mechanical, identically on every run: extraction (with per-page OCR), normalization, the comparison, building the tracked changes, the proof, and the fixed report text. Your job is the judgement the scripts cannot make: classifying each difference against the page image, signatures and handwriting, cross-document issues, and the wording of the summary. Never hand-edit `diff.json` or Word XML, and never bypass a script that refuses: fix the cause it names.
 
-Run the scripts; read their source only when a script fails and you need to understand why. `scripts/lc_common.py` and `scripts/lc_pdf.py` are shared libraries the others import, never run directly. Requires poppler (`pdftotext`, `pdftoppm`) and, for scanned pages, `tesseract`. LibreOffice is optional: `proof.py --render` uses it for a PDF of the redline, or falls back to Pandoc's marked-up view. Work in one output folder, `OUT` below.
+Run the scripts; read their source only when a script fails and you need to understand why. `scripts/lc_common.py` and `scripts/lc_pdf.py` are shared libraries the others import, never run directly. Requires poppler (`pdftotext`, `pdftoppm`; its `pdftohtml` supplies bold text) and, for scanned pages, `tesseract`. LibreOffice is optional: `proof.py --render` uses it for a PDF of the redline, or falls back to Pandoc's marked-up view. Work in one output folder, `OUT` below.
 
 ## Step 1: Preflight
 
@@ -31,11 +31,13 @@ Run the scripts; read their source only when a script fails and you need to unde
 ## Part A: signed PDF vs. Word draft
 
 1. Compare: `python3 scripts/compare.py signed --pdf SIGNED.pdf --docx DRAFT.docx --out OUT/<name>.json --images`. The body, each footnote and the page headers are compared separately; running footers, page counts and e-signature envelope IDs are listed under `ignored`, never compared. Restricted values are masked (see Rules).
-2. Review: `python3 scripts/classify.py OUT/<name>.json --list`. For every hunk, open its cropped page image (`images`) and decide what it is, using "Classifying differences" below. Record each decision with `classify.py --set ID=<classification>`, adding `--note ID="..."` for anything not obvious (always for extraction errors and moves, saying what the page image shows). Treat `suggested` values as hints to verify, never as decisions.
+2. Review: `python3 scripts/classify.py OUT/<name>.json --list`. For every hunk, open its cropped page image (`images`) and decide what it is, using "Classifying differences" below. Record each decision with `classify.py --set ID=<classification>`, adding `--note ID="..."` for anything not obvious (always for extraction errors and moves, saying what the page image shows). Treat `suggested` values as hints to verify, never as decisions. If a real change sits beside a misread (a typed name next to an OCR error), never classify the whole hunk `extraction_error`: classify it `change` and add `--correct ID="<what the page image shows>"` with a `--note`. The redline then tracks the corrected text, and the summary lists the original reading.
 3. Look at every page image that holds a signature block, a blank or a date line, even with no hunk there: handwriting is not in the text layer. Record what you find with `--signature-exception "..."`, `--fill-in "..."`, and `--anchor-comment "<text in that paragraph>" "<comment>"` (or `--comment ID="..."` on a hunk).
-4. Build: `python3 scripts/build_redline.py --diff OUT/<name>.json --out-dir OUT`. This writes `[draft name]_redline to signed.docx` with every `change` as a tracked change by "Client Counsel", plus your comments, in All Markup view.
+4. Build: `python3 scripts/build_redline.py --diff OUT/<name>.json --out-dir OUT`. This writes `[draft name]_redline to signed.docx` with every `change` as a tracked change by "Client Counsel", plus your comments, in All Markup view. Added sections come in as separate paragraphs with the PDF's bold text, read from the page layout. If the build prints `LAYOUT:`, add a `--comment` on each hunk it names, then rebuild.
 5. Proof (required): `python3 scripts/proof.py --diff OUT/<name>.json --redline "OUT/<file>" --render`. It must print PROOF PASSED. A failure names the exact text: correct the classification or the cause, rebuild, and prove again. Never deliver a redline that has not passed.
 6. Look at the changed pages in the `--render` PDF. If proof.py reports no PDF, read the `.markup.md` file it wrote instead (insertions and deletions are marked) and check each change sits where the signed PDF has it; if neither was possible, say the redline could not be rendered. Render warnings never block delivery; a FAIL line always does, including the docx skill's schema check when it runs.
+
+Write comments an attorney can act on. Say what the page shows and what it affects, and point out what is still wrong nearby. Examples: wording that no longer fits after a change ("all of the members" after a member was removed), or a stray space in a date or amount ("12/2/ 2026").
 
 ## Classifying differences
 
@@ -56,7 +58,7 @@ Run the scripts; read their source only when a script fails and you need to unde
 ## Deliverables
 
 1. Run `python3 scripts/report.py --signed OUT/<each signed diff>.json --template OUT/<each template diff>.json --out-dir OUT`. It writes `summary.md` and `attorney_email.md`, including the tables, the method note, the DRAFT header and both disclaimers, word for word. Fill each `<!-- CLAUDE: ... -->` marker, then delete it.
-2. Cross-document issues: the report lists candidates (dates, Effective Date and "of even date herewith" references, unfilled placeholders). Keep only real issues and add what only you can judge: an execution date earlier than the Effective Date, consents or joinders that rely on changed terms, signature-block wording that differs between related agreements, and parties who haven't signed yet.
+2. Cross-document issues: the report lists candidates (dates, Effective Date and "of even date herewith" references, unfilled placeholders, stray spaces in dates and amounts, and consents or joinders signed alongside an agreement that changed). Keep only real issues and add what only you can judge: an execution date earlier than the Effective Date, a consent or joinder that may not cover terms added or changed in the agreement it consents to (and any joinder or consent the changed agreement now requires but no document provides), signature-block wording that differs between related agreements, and parties who haven't signed yet.
 3. Send the user the redlined .docx files and the summary (in chat, substantive changes first). Give them the email as paste-ready text and tell them they can remove the DRAFT header and the disclaimer before sending it to their own attorney. If a redline opens in Simple Markup on Word for Mac, they can choose Review > Display for Review > All Markup.
 
 ## Rules

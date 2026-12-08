@@ -3,7 +3,8 @@
 
     python3 scripts/preflight.py FILE [FILE ...] [--templates T1.docx,T2.docx] [--out preflight.json]
 
-  * Tools: pdftotext, pdftoppm, tesseract (only needed for scans),
+  * Tools: pdftotext, pdftoppm, pdftohtml (bold text in added sections;
+    optional), tesseract (only needed for scans),
     LibreOffice or, failing that, pandoc (only for proof.py --render's visual
     check; neither is required). Missing required tools fail
     here, not halfway through a comparison.
@@ -80,7 +81,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default="preflight.json")
     args = ap.parse_args(argv)
 
-    tools = {t: bool(which(t)) for t in ("pdftotext", "pdftoppm", "tesseract", "pdffonts", "pandoc")}
+    tools = {t: bool(which(t)) for t in ("pdftotext", "pdftoppm", "pdftohtml", "tesseract", "pdffonts", "pandoc")}
     tools["soffice"] = bool(find_soffice())
     templates = {str(Path(t)) for t in (args.templates.split(",") if args.templates else [])}
     files = [Path(f) for f in args.files]

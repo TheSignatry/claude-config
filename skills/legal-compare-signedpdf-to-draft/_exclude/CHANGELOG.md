@@ -2,6 +2,17 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 2.1 — 2026-12-07
+
+**Fixes from Legal's retest of 2.0 against last week's version.** Same substance, but two redlines were less polished and the comments thinner. Each issue is now reproduced by a synthetic test.
+
+- **Values beside a misread became comments only** (Spousal Consent name). New `classify.py --correct ID="text"` (needs a `--note`) records what the page image shows. The redline tracks the corrected text. `proof.py` checks against it and refuses a correction whose original reading has moved. The summary lists each correction with the original reading.
+- **Added sections were merged into one paragraph, with fragments of the old text struck inside it** (Purchase Agreement). `compare.py` now merges changes split apart by a few coincidentally equal words, such as "the", "of" and "this" from "The rest of this page is intentionally left blank". Small separate edits stay separate. It also reads paragraph starts from the PDF layout, and bold text from poppler's `pdftohtml` when present. `build_redline.py` then inserts added text as real paragraphs with the PDF's bold. A wholly replaced unnumbered paragraph gives way entirely, so the new section doesn't take on its formatting. Insertions it can't lay out mid-paragraph are named under `LAYOUT:` for a comment.
+- **Exact proof.** Accept-all is now checked against a target rebuilt exactly from each hunk's recorded position, with no re-alignment. This fixes a false failure on moved paragraphs that are classified `moved`, which also affected 2.0.
+- **Moved punctuation.** When a word and a comma swap places, the comma is reported as moved, not the word.
+- **Thin comments and cross-document gaps.** Stray spaces inside dates and amounts ("12/2/ 2026") are listed for review, since spacing isn't compared. Consents and joinders signed alongside a changed agreement are listed as candidates. SKILL.md now asks for comments that point out leftover issues near a change, and for checks on consents that may not cover added terms.
+- **Tests: 45 (from 29).** New cases cover the added section, corrections, coalescing, spacing and consent candidates, plus one test per item on Legal's test list: moved comma, moved decimal point, unsigned line, added counterpart signature page, word dropped beside a curly quote, moved paragraph, and ligature/soft hyphen/zero-width space. The other items on the list (filled-in date blank, scanned page, two-column page, line-break hyphenation, deleted paragraph) were already covered and are mapped in `LegalCriteriaTests`.
+
 ## 2.0 — 2026-12-07
 
 **Every mechanical step moved into scripts, so the same files give the same result on every run.** Implements the 1.0 engineering review: Claude now classifies differences and writes the summary; scripts do the rest.

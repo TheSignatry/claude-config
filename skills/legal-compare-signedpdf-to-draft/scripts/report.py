@@ -49,6 +49,7 @@ DATE_RE = re.compile(rf"\b(?:{MONTHS})\s+(?:\d{{1,2}}|_+)?\s*,?\s*\d{{4}}\b|\b\d
 PLACEHOLDER_RE = re.compile(r"_{3,}|\[\s*\]|\[[●•]\]|\bTBD\b|\[[A-Z][A-Z ]{1,30}\]|\bXX+\b")
 EVEN_DATE_RE = re.compile(r"(?i)[^.]{0,80}\bof\s+even\s+date\b[^.]{0,80}")
 EFFECTIVE_RE = re.compile(r"(?i)[^.]{0,100}\bEffective\s+Date\b[^.]{0,100}")
+CONSENT_RE = re.compile(r"(?i)\b(?:consent|joinder|ratif\w*|acknowledg\w*|spous\w*)\b")
 
 
 def _cell(s: str) -> str:
@@ -87,6 +88,30 @@ def _candidates(name: str, tokens: List[str]) -> List[str]:
     return out
 
 
+def _is_consent(d: dict) -> bool:
+    head = " ".join(d["target_streams"].get("body", [])[:40])
+    return any(CONSENT_RE.search(x) for x in (d["target"]["name"], d["base"]["name"], head))
+
+
+def _consent_candidates(signed: List[dict]) -> List[str]:
+    """A consent or joinder signed alongside an agreement that changed may
+    not cover the changed terms (a spouse who consented to the terms as
+    drafted, before a section was added)."""
+    out = []
+    for c in signed:
+        if not _is_consent(c):
+            continue
+        for o in signed:
+            changes = [h for h in o["hunks"] if h["classification"] == "change"]
+            if o is c or not changes or _is_consent(o):
+                continue
+            added = sum(h["paragraphs"] for h in changes if (h.get("paragraphs") or 1) > 1)
+            extra = f", including {added} added paragraph(s)" if added else ""
+            out.append(f"- {c['target']['name']} may rely on {o['target']['name']}, which has {len(changes)} "
+                       f"text change(s){extra}: check whether the consent or joinder covers the changed terms.")
+    return out
+
+
 def build(signed: List[dict], templates: List[dict]) -> tuple:
     for d in signed + templates:
         bad = [h["id"] for h in d["hunks"] if h.get("classification") not in CLASSIFICATIONS]
@@ -111,6 +136,13 @@ def build(signed: List[dict], templates: List[dict]) -> tuple:
                  if h["classification"] == "handwriting"] + list(d.get("fill_ins") or [])
         if fills:
             s += ["### Handwritten fill-ins (comments in the redline, not text changes)", ""] + [f"- {x}" for x in fills] + [""]
+        corrected = [h for h in d["hunks"] if h.get("corrected")]
+        if corrected:
+            s += ["### Read from the page image (the PDF text differed)", ""]
+            s += [f"- {h['id']} {h['location']}"
+                  + (f" (p. {', '.join(map(str, h.get('pages', [])))})" if h.get("pages") else "")
+                  + f": the PDF text reads “{h['pdf_reading']['text']}”; the page image shows “{h['new_text']}”."
+                  + (f" {h['note']}" if h.get("note") else "") for h in corrected] + [""]
         uncertain = [h for h in d["hunks"] if h.get("uncertain") and h["classification"] != "extraction_error"]
         if uncertain:
             s += ["### Uncertain readings (check the page)", ""]
@@ -142,6 +174,10 @@ def build(signed: List[dict], templates: List[dict]) -> tuple:
           "marker and the candidate list. -->", ""]
     for d in signed:
         s += _candidates(d["target"]["name"], d["target_streams"]["body"])
+        for a in d.get("spacing_anomalies") or []:
+            s.append(f"- {d['target']['name']}: stray space in “{a['text']}” (p. {a['page']})"
+                     + (" (the draft has it too)" if a.get("same_in_draft") else ""))
+    s += _consent_candidates(signed)
     s.append("")
 
     ocr = [f"{d['target']['name']} (pages {', '.join(map(str, d['ocr_pages']))})" for d in signed if d.get("ocr_pages")]
@@ -151,11 +187,16 @@ def build(signed: List[dict], templates: List[dict]) -> tuple:
           f"using one fixed normalizer (version {NORMALIZE_VERSION}).",
           f"- OCR: {'used for ' + '; '.join(ocr) + '. OCR readings were checked against the page images.' if ocr else 'not needed; every page had a text layer.'}",
           "- Not compared: formatting, fonts, spacing, line wrapping, quote style (curly vs. straight), dash style "
-          "(hyphen vs. en/em dash), running footers, page-count fields and e-signature envelope IDs.",
+          "(hyphen vs. en/em dash), running footers, page-count fields and e-signature envelope IDs. Stray spaces "
+          "inside dates and amounts are listed for review.",
           "- Headers and footnotes were compared separately from the body.",
           "- Every difference was checked against the page image and classified; each redline passed an "
           "automated proof (accepting all changes reproduces the signed text, rejecting them reproduces the draft).",
           ]
+    n_corr = sum(1 for d in signed for h in d["hunks"] if h.get("corrected"))
+    if n_corr:
+        s.append(f"- {n_corr} reading(s) were taken from the page image because the PDF text layer or OCR "
+                 "misread them; each is listed with the original reading.")
     if masked:
         s.append(f"- {masked} Restricted value(s) (account numbers or government IDs) were masked and left out "
                  "of the comparison under IT15. Report Restricted data in these files to the Technology Team "

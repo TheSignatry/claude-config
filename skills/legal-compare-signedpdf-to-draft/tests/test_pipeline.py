@@ -497,5 +497,283 @@ class PdfLayoutTests(unittest.TestCase):
         self.assertEqual(d["hunks"], [], [h["old_text"] + " -> " + h["new_text"] for h in d["hunks"]])
 
 
+# --------------------------------------------------------------------------
+# 2.1: layout of added sections, corrections, spacing, cross-document
+# --------------------------------------------------------------------------
+
+SALE = ("The Seller agrees to sell and the Buyer agrees to buy the note described in Exhibit A for the "
+        "price stated in Section 2 of this Agreement.")
+PRICE = ("The purchase price is payable in full at closing by wire transfer to the account the Seller "
+         "names in writing.")
+NEW_SECTION = [
+    "**3. Default Notices and Access to Loan Records",
+    "(a) The Seller shall send each notice of default it receives to the Buyer within ten (10) days of "
+    "the date of that notice.",
+    "(b) The rest of the loan records shall be open to the Buyer on request at any time while this "
+    "Agreement is in effect, and the Seller shall keep them for the term of the note.",
+]
+
+
+def ids_where(d, pred):
+    return [h["id"] for h in d["hunks"] if pred(h)]
+
+
+class CoalesceTests(unittest.TestCase):
+    def test_small_separate_edits_stay_separate(self):
+        a = "pay $ 5,000 within 30 days".split()
+        b = "pay $ 7,500 within 45 days".split()
+        ops = compare._coalesce([("equal", 0, 2, 0, 2), ("replace", 2, 3, 2, 3), ("equal", 3, 4, 3, 4),
+                                 ("replace", 4, 5, 4, 5), ("equal", 5, 6, 5, 6)])
+        self.assertEqual(len(ops), 2)
+
+    def test_coincidental_matches_inside_a_large_change_are_absorbed(self):
+        ops = compare._coalesce([("insert", 0, 0, 0, 12), ("equal", 0, 1, 12, 13), ("replace", 1, 4, 13, 25)])
+        self.assertEqual(ops, [("replace", 0, 4, 0, 25)])
+
+
+@unittest.skipUnless(PIPELINE, "needs poppler and reportlab")
+class AddedSectionTests(unittest.TestCase):
+    """The tester's Purchase Agreement case: a new bold-headed, lettered
+    section replaces "The rest of this page is intentionally left blank"."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.draft = make_docx(self.tmp / "pa.docx", [
+            {"text": "PURCHASE AGREEMENT"}, {"text": "1. Sale."}, {"text": SALE}, {"text": "2. Price."},
+            {"text": PRICE}, {"text": "The rest of this page is intentionally left blank."},
+            {"text": "SELLER:"}, {"text": "By: ____________________"}])
+        self.pdf = make_pdf(self.tmp / "pa.pdf", [["PURCHASE AGREEMENT", "1. Sale.", SALE, "2. Price.", PRICE]
+                                                  + NEW_SECTION + ["[Signature page follows]", "SELLER:",
+                                                                   "By: ____________________"]])
+        self.diff = self.tmp / "pa.json"
+        run_compare("signed", "--pdf", str(self.pdf), "--docx", str(self.draft), "--out", str(self.diff))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_one_clean_replacement_not_interleaved_fragments(self):
+        d = load_json(self.diff)
+        self.assertEqual(len(d["hunks"]), 1, [h["old_text"] + " -> " + h["new_text"] for h in d["hunks"]])
+        h = d["hunks"][0]
+        self.assertEqual(h["old_text"], "The rest of this page is intentionally left blank.")
+        self.assertEqual(h["paragraphs"], 4)
+
+    def test_built_as_real_paragraphs_with_bold_heading(self):
+        classify_all(self.diff)
+        out = self.tmp / "out"
+        self.assertEqual(build_redline.main(["--diff", str(self.diff), "--out-dir", str(out), "--date", DATE]), 0)
+        red = out / "pa_redline to signed.docx"
+        ok, lines = proof.proof(load_json(self.diff), red)
+        self.assertTrue(ok, "\n".join(lines))
+        import xml.etree.ElementTree as ET
+        from lc_common import w
+        with zipfile.ZipFile(red) as zf:
+            root = ET.fromstring(zf.read("word/document.xml"))
+        inserted = [p for p in root.iter(w("p")) if p.find(f"{w('pPr')}/{w('rPr')}/{w('ins')}") is not None]
+        texts = ["".join(t.text or "" for t in p.iter(w("t"))) for p in inserted]
+        self.assertEqual(texts, ["3. Default Notices and Access to Loan Records",
+                                 NEW_SECTION[1], NEW_SECTION[2], "[Signature page follows]"])
+        for p in inserted:  # nothing struck through inside the new section
+            self.assertIsNone(p.find(f".//{w('del')}/{w('r')}"))
+        heading_runs = inserted[0].findall(f".//{w('r')}")
+        self.assertTrue(all(r.find(f"{w('rPr')}/{w('b')}") is not None for r in heading_runs))
+        self.assertIsNone(inserted[1].find(f".//{w('r')}/{w('rPr')}/{w('b')}"))
+
+
+@unittest.skipUnless(PIPELINE, "needs poppler and reportlab")
+class CorrectionTests(unittest.TestCase):
+    """The tester's Spousal Consent case: a filled-in name beside a misread."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.draft = make_docx(self.tmp / "sc.docx", [
+            {"text": "SPOUSAL CONSENT"},
+            {"text": "I, [Spouse's full legal name], am the spouse of the Seller and consent to the Agreement."}])
+        # The text layer misreads one letter of the typed name.
+        self.pdf = make_pdf(self.tmp / "sc.pdf", [["SPOUSAL CONSENT",
+            "I, Krist1na Kraushar, am the spouse of the Seller and consent to the Agreement."]])
+        self.diff = self.tmp / "sc.json"
+        run_compare("signed", "--pdf", str(self.pdf), "--docx", str(self.draft), "--out", str(self.diff))
+        self.hid = load_json(self.diff)["hunks"][0]["id"]
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_correction_needs_a_note_and_a_real_change(self):
+        with self.assertRaises(SystemExit):
+            classify.main([str(self.diff), "--correct", f"{self.hid}=Kristina Kraushar"])
+        with self.assertRaises(SystemExit):
+            classify.main([str(self.diff), "--note", f"{self.hid}=x",
+                           "--correct", f"{self.hid}=[Spouse's full legal name]"])
+
+    def test_corrected_name_is_a_tracked_change_and_passes_proof(self):
+        classify.main([str(self.diff), "--set", f"{self.hid}=change", "--note",
+                       f"{self.hid}=Text layer reads 'Krist1na'; the page image shows 'Kristina'",
+                       "--correct", f"{self.hid}=Kristina Kraushar"])
+        out = self.tmp / "out"
+        self.assertEqual(build_redline.main(["--diff", str(self.diff), "--out-dir", str(out), "--date", DATE]), 0)
+        red = out / "sc_redline to signed.docx"
+        ok, lines = proof.proof(load_json(self.diff), red)
+        self.assertTrue(ok, "\n".join(lines))
+        accepted = DocxText(red, view="accept").body().texts()
+        self.assertIn("Kristina", accepted)
+        self.assertNotIn("Krist1na", accepted)
+        summary, _ = report.build([load_json(self.diff)], [])
+        self.assertIn("Krist1na Kraushar", summary)       # the original reading is disclosed
+        self.assertIn("Read from the page image", summary)
+
+    def test_redline_without_the_correction_fails_proof(self):
+        classify_all(self.diff)                     # misread text applied as-is
+        out = self.tmp / "out"
+        build_redline.main(["--diff", str(self.diff), "--out-dir", str(out), "--date", DATE])
+        classify.main([str(self.diff), "--note", f"{self.hid}=image shows Kristina",
+                       "--correct", f"{self.hid}=Kristina Kraushar"])
+        ok, _ = proof.proof(load_json(self.diff), out / "sc_redline to signed.docx")
+        self.assertFalse(ok)
+
+
+@unittest.skipUnless(PIPELINE, "needs poppler and reportlab")
+class SpacingAndCrossDocumentTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_stray_space_in_a_date_is_listed_not_compared(self):
+        draft = make_docx(self.tmp / "d.docx", [{"text": "The Effective Date is 12/2/2026 for all purposes."}])
+        pdf = make_pdf(self.tmp / "s.pdf", [["The Effective Date is 12/2/ 2026 for all purposes."]])
+        out = self.tmp / "d.json"
+        run_compare("signed", "--pdf", str(pdf), "--docx", str(draft), "--out", str(out))
+        d = load_json(out)
+        self.assertEqual(d["hunks"], [])
+        self.assertEqual([x["text"] for x in d["spacing_anomalies"]], ["12/2/ 2026"])
+        summary, _ = report.build([d], [])
+        self.assertIn("12/2/ 2026", summary)
+
+    def test_consent_is_flagged_against_a_changed_agreement(self):
+        def fake(name, n_changes):
+            return {"base": {"name": name + ".docx"}, "target": {"name": name + ".pdf"}, "mode": "signed",
+                    "hunks": [{"id": f"B{i}", "classification": "change", "location": "x", "old_display": "a",
+                               "new_display": "b", "old_phrase": "a", "new_phrase": "b", "new_text": "b",
+                               "old_text": "a", "new_tokens": [{"t": "b", "sp": True}], "paragraphs": 3}
+                              for i in range(n_changes)],
+                    "target_streams": {"body": ["text"]}, "masked": {}}
+        summary, _ = report.build([fake("Purchase Agreement", 2), fake("Spousal Consent", 0)], [])
+        self.assertIn("Spousal Consent.pdf may rely on Purchase Agreement.pdf", summary)
+
+
+# --------------------------------------------------------------------------
+# Legal's test criteria, one test each (or a pointer to the existing test)
+# --------------------------------------------------------------------------
+
+@unittest.skipUnless(PIPELINE, "needs poppler and reportlab")
+class LegalCriteriaTests(unittest.TestCase):
+    """One case per item on Legal's test list. Items already covered above
+    are listed in CRITERIA_COVERED_ELSEWHERE so the full list is traceable."""
+
+    CRITERIA_COVERED_ELSEWHERE = {
+        "a filled-in date blank": "SignedPipelineTests.test_finds_every_planted_difference_and_nothing_else (___ -> 4)",
+        "a scanned page inside a text PDF": "PdfLayoutTests.test_scanned_signature_page_is_ocrd_alone",
+        "a two-column page": "PdfLayoutTests.test_two_column_page_reads_in_order",
+        "a word hyphenated at a line break": "PdfLayoutTests.test_line_break_hyphenation",
+        "a deleted paragraph": "SignedPipelineTests (2.2 deleted, paragraph mark removed, proof passes)",
+    }
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_case(self, draft_paras, pdf_pages, name="case"):
+        draft = make_docx(self.tmp / f"{name}.docx", [{"text": t} for t in draft_paras])
+        pdf = make_pdf(self.tmp / f"{name}.pdf", pdf_pages)
+        out = self.tmp / f"{name}.json"
+        self.assertEqual(run_compare("signed", "--pdf", str(pdf), "--docx", str(draft), "--out", str(out)), 0)
+        return out
+
+    def build_and_prove(self, out, name="case"):
+        od = self.tmp / "out"
+        self.assertEqual(build_redline.main(["--diff", str(out), "--out-dir", str(od), "--date", DATE]), 0)
+        red = od / f"{name}_redline to signed.docx"
+        ok, lines = proof.proof(load_json(out), red)
+        self.assertTrue(ok, "\n".join(lines))
+        return red
+
+    def test_moved_comma(self):
+        out = self.run_case(["Payment is due on June 30, 2021 unless extended."],
+                            [["Payment is due on June 30 2021, unless extended."]])
+        d = load_json(out)
+        self.assertEqual(sorted((h["old_text"], h["new_text"]) for h in d["hunks"]), [("", ","), (",", "")])
+        classify_all(out)
+        self.build_and_prove(out)
+
+    def test_moved_decimal_point(self):
+        out = self.run_case(["The fee is 12.50% of the amount raised."], [["The fee is 125.0% of the amount raised."]])
+        d = load_json(out)
+        self.assertEqual([(h["old_text"], h["new_text"]) for h in d["hunks"]], [("12.50%", "125.0%")])
+        classify_all(out)
+        self.build_and_prove(out)
+
+    def test_unsigned_line_is_a_comment_and_a_signature_exception(self):
+        paras = ["The parties have signed this Agreement.", "BUYER:", "By: ____________________"]
+        out = self.run_case(paras, [paras])
+        self.assertEqual(load_json(out)["hunks"], [])
+        classify.main([str(out), "--signature-exception", "Buyer signature line left unsigned (p. 1)",
+                       "--anchor-comment", "By: ____", "Buyer has not signed."])
+        red = self.build_and_prove(out)
+        with zipfile.ZipFile(red) as zf:
+            self.assertIn("Buyer has not signed.", zf.read("word/comments.xml").decode())
+        summary, _ = report.build([load_json(out)], [])
+        self.assertIn("Buyer signature line left unsigned", summary)
+
+    def test_added_counterpart_signature_page(self):
+        paras = ["The parties have signed this Agreement.", "SELLER:", "By: ____________________"]
+        counterpart = ["COUNTERPART SIGNATURE PAGE", "BUYER: Example Ministries", "By: ____________________",
+                       "Name: John Roe"]
+        out = self.run_case(paras, [paras, counterpart])
+        d = load_json(out)
+        self.assertEqual(len(d["hunks"]), 1)
+        self.assertEqual(d["hunks"][0]["op"], "insert")
+        self.assertEqual(d["hunks"][0]["pages"], [2])
+        self.assertEqual(d["hunks"][0]["paragraphs"], 4)
+        classify_all(out)
+        red = self.build_and_prove(out)
+        body = DocxText(red, view="accept").paragraphs["word/document.xml"]
+        self.assertEqual([p.text for p in body[-4:]], counterpart)
+
+    def test_word_dropped_next_to_curly_quote_is_an_extraction_error(self):
+        out = self.run_case([f"This Agreement takes effect on the {LQ}Effective Date{RQ} stated above."],
+                            [[f"This Agreement takes effect on {LQ}Effective Date{RQ} stated above."]])
+        d = load_json(out)
+        self.assertEqual([(h["old_text"], h["new_text"]) for h in d["hunks"]], [("the", "")])
+        hid = d["hunks"][0]["id"]
+        classify.main([str(out), "--set", f"{hid}=extraction_error", "--note",
+                       f"{hid}=Text layer dropped 'the' beside the curly quote; page image shows it"])
+        red = self.build_and_prove(out)
+        self.assertIn("the", DocxText(red, view="accept").body().texts())
+        summary, _ = report.build([load_json(out)], [])
+        self.assertIn("Identical (no text changes)", summary)
+
+    def test_moved_paragraph(self):
+        a = "The Seller shall deliver the note at closing."
+        b = "The Buyer shall pay the price at closing."
+        c = "Each party shall bear its own costs."
+        out = self.run_case([a, b, c], [[a, c, b]])
+        d = load_json(out)
+        self.assertEqual(len(d["hunks"]), 2)
+        self.assertTrue(all(h["suggested"] == "moved" for h in d["hunks"]))
+        classify_all(out, value="moved")
+        self.build_and_prove(out)
+
+    def test_ligature_soft_hyphen_and_zero_width_space(self):
+        # The standard PDF fonts can't print these characters, so they sit in
+        # the Word draft, where real drafts carry them too; the PDF is plain.
+        out = self.run_case(["The ﬁnal pay­ment is due on con​firmation."],
+                            [["The final payment is due on confirmation."]])
+        self.assertEqual(load_json(out)["hunks"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
