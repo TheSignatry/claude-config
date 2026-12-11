@@ -67,9 +67,10 @@ import secrets
 import sys
 from pathlib import Path
 
+from settings import SettingsError, load as load_settings
+
 STATE_DIR = Path.home() / ".claude" / "state" / "jira-ticket-flow"
 QUEUE = STATE_DIR / "queue.json"
-CONFIG = Path.home() / ".claude" / "skills" / "jira-pr-sync" / "config.json"
 ASSETS = Path(__file__).resolve().parent.parent / "assets"  # logos mirrored from signatry-brand-core
 STATES = ("pending", "approved", "posted", "rejected", "failed")
 OPEN_STATES = ("pending", "approved")
@@ -79,7 +80,6 @@ ITEM_FIELDS = ("ticket", "title", "repo", "source", "moment", "status_from", "st
                "comment", "new_ticket", "fields", "base", "flags", "plan")
 PAGE_FIELDS = ("description", "summary", "labels", "assignee")  # field edits the page applies itself
 NEW_TICKET_KEYS = {"project", "type", "summary", "description", "labels", "assignee", "parent", "links"}
-JIRA_SERVER = "Atlassian MCP"  # the claude.ai connector's display name, as the page declares it
 TICKET_KEY = re.compile(r"^([A-Z][A-Z0-9]*)-\d+$")
 COMMENT_ID = re.compile(r"focusedCommentId=(\d+)")
 
@@ -250,13 +250,6 @@ def list_items(queue: dict, state: str | None) -> str:
         lines.append(f"| {i['id']} | {i['ticket']}{title} | {change_text(i)} | "
                      f"{i.get('source') or ''}:{i.get('moment') or ''} | {'; '.join(i['flags'])} | {i['state']} |")
     return "\n".join(lines)
-
-
-def load_config() -> dict:
-    try:
-        return json.loads(CONFIG.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
 
 
 def jira_base(config: dict) -> str:
@@ -473,12 +466,11 @@ def page_data(queue: dict, config: dict, render_id: str) -> str:
             and (spec := auto_spec(i, config))}
     claimed = sorted({m.group(1) for i in queue["items"] for m in COMMENT_ID.finditer(i.get("result") or "")})
     data = {"render_id": render_id, "site": config.get("jira_site", ""), "base": jira_base(config),
-            "server": JIRA_SERVER, "auto": auto, "claimed_comments": claimed}
+            "server": config["connector"], "auto": auto, "claimed_comments": claimed}
     return json.dumps(data).replace("<", "\\u003c")
 
 
-def render(queue: dict, render_id: str) -> str:
-    config = load_config()
+def render(queue: dict, config: dict, render_id: str) -> str:
     base = jira_base(config)
     auto_ids = {i["id"] for i in queue["items"] if i["state"] in OPEN_STATES and auto_spec(i, config)}
     pending = [i for i in queue["items"] if i["state"] == "pending"]
@@ -1026,7 +1018,7 @@ async function current() {
 
 function jiraError(err, write) {
   const code = err && err.code;
-  if (code === 'needs_reauth') return 'Reconnect Atlassian MCP in claude.ai Settings, Connectors, then try again.';
+  if (code === 'needs_reauth') return `Reconnect ${DATA.server} in claude.ai Settings, Connectors, then try again.`;
   if (['server_not_connected', 'selection_required', 'server_not_found'].includes(code)) return 'The Atlassian connector is not connected for this page. Check claude.ai Settings, Connectors, or leave this row for Claude.';
   if (['not_in_manifest', 'approval_required', 'blocked_by_policy', 'consent_required'].includes(code)) return 'This page is not allowed to use Jira for you right now. Allow it when claude.ai asks, or leave this row for Claude.';
   if (code === 'held_export') return (err.message && String(err.message)) || 'Jira is not available on this page. Leave this row for Claude.';
@@ -1304,8 +1296,12 @@ def main() -> None:
     elif args.command == "render":
         out = args.out.expanduser() / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            config = load_settings()
+        except SettingsError as error:
+            sys.exit(f"jira-ticket-flow settings: {error}")
         render_id = secrets.token_hex(8)
-        out.write_text(render(queue, render_id), encoding="utf-8")
+        out.write_text(render(queue, config, render_id), encoding="utf-8")
         print(out)
         print("render id:", render_id)
     elif args.command == "apply":

@@ -16,13 +16,12 @@ import sys
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SKILL_DIR.parent / "jira-ticket-flow" / "scripts"))  # the shared settings loader
+from settings import SettingsError, load as load_settings  # noqa: E402
+
 PR_FIELDS = "number,title,url,state,isDraft,baseRefName,headRefName,author,createdAt,mergedAt,closedAt,body"
 PR_LIMIT = 200
 GITHUB_COMMIT_CAP = 250  # GitHub returns at most this many commits for one PR
-
-
-def load_config():
-    return json.loads((SKILL_DIR / "config.json").read_text())
 
 
 def run_gh(*args):
@@ -115,7 +114,10 @@ def main():
     window.add_argument("--days", type=int)
     args = parser.parse_args()
 
-    config = load_config()
+    try:
+        config = load_settings()
+    except SettingsError as error:
+        sys.exit(f"jira-ticket-flow settings: {error}")
     since = window_start(args, config)
     project_keys = list(config["projects"])
 

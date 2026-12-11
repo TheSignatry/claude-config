@@ -10,7 +10,7 @@ This folder is the starting point for packaging the skills as one plugin; it is 
 
 ## Configuration
 
-Copy `skills/jira-pr-sync/config.example.json` to `config.json` in the same folder and fill in your Jira site, GitHub org, repos folder, project workflows, and repos. `config.json` is never committed. The disclosure line in comments reads "reviewed by {your name}"; replace the placeholder with your own name.
+Each person's settings live in `~/.claude/state/jira-ticket-flow/settings.json`, outside the plugin, so they are never committed or overwritten by an update: your name (for the disclosure line on comments), Jira site, GitHub org, repos folder, each project's status flow, and each repo's dev and release branches. `skills/jira-ticket-flow/settings.example.json` shows the shape. Both skills read it through `skills/jira-ticket-flow/scripts/settings.py`, which stops with a message naming the problem when the file is missing or incomplete.
 
 ## Requirements
 

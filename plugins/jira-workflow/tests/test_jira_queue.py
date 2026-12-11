@@ -1,5 +1,6 @@
 """Tests for jira_queue.py: which rows the page may apply in Jira (auto_spec), how page
-decisions are applied to the queue (apply_decisions), and how drafts are queued (add).
+decisions are applied to the queue (apply_decisions), and how drafts are queued (add);
+and for settings.py, the loader both skills use.
 
 Run from the repo root:
     python3 -m unittest discover -s plugins/jira-workflow/tests
@@ -15,8 +16,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "skills" / "jira-ticket-flow" / "scripts"))
 import jira_queue as q  # noqa: E402
+import settings  # noqa: E402
 
-CONFIG = json.loads((HERE / "fixtures" / "config.json").read_text(encoding="utf-8"))
+FIXTURE = HERE / "fixtures" / "settings.json"
+CONFIG = settings.load(FIXTURE)
 
 
 def item(**over):
@@ -149,6 +152,54 @@ class Add(unittest.TestCase):
         self.assertEqual(kept, ids)
         self.assertEqual(queue["items"][0]["comment"], "c")
 
+
+class Settings(unittest.TestCase):
+    def raw(self):
+        return json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+    def assertRefused(self, data, words):
+        with self.assertRaises(settings.SettingsError) as caught:
+            settings.check(data)
+        self.assertIn(words, str(caught.exception))
+
+    def test_defaults_are_filled_in(self):
+        data = self.raw()
+        del data["default_days"]
+        del data["repos"]["example-api"]["release_branch"]
+        loaded = settings.check(data)
+        self.assertEqual(loaded["default_days"], 14)
+        self.assertEqual(loaded["connector"], "Atlassian MCP")
+        self.assertEqual(loaded["repos"]["example-api"]["release_branch"], "main")
+
+    def test_empty_name_is_refused(self):
+        data = self.raw()
+        data["name"] = "  "
+        self.assertRefused(data, "'name'")
+
+    def test_project_without_flow_is_refused(self):
+        data = self.raw()
+        del data["projects"]["PROJ"]["flow"]
+        self.assertRefused(data, "project PROJ: 'flow'")
+
+    def test_role_outside_the_flow_is_refused(self):
+        data = self.raw()
+        data["projects"]["PROJ"]["review"] = "Quality Review"
+        self.assertRefused(data, "project PROJ: 'review'")
+
+    def test_repo_without_dev_branch_is_refused(self):
+        data = self.raw()
+        data["repos"]["example-api"] = {"release_branch": "main"}
+        self.assertRefused(data, "repo example-api: 'dev_branch'")
+
+    def test_missing_file_says_to_run_setup(self):
+        with self.assertRaises(settings.SettingsError) as caught:
+            settings.load(HERE / "fixtures" / "no-such-settings.json")
+        self.assertIn("setup", str(caught.exception))
+
+    def test_page_uses_the_configured_connector(self):
+        config = dict(CONFIG, connector="Jira (Work)")
+        data = json.loads(q.page_data({"items": []}, config, "r1"))
+        self.assertEqual(data["server"], "Jira (Work)")
 
 if __name__ == "__main__":
     unittest.main()

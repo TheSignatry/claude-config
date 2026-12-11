@@ -1,17 +1,26 @@
 {
+  "name": "Test Person",
   "jira_site": "example.atlassian.net",
   "github_owner": "example-org",
   "repos_root": "~/repos",
   "default_days": 14,
   "projects": {
     "PROJ": {
-      "flow": ["To Do", "In Progress", "Review", "Done"],
+      "flow": [
+        "To Do",
+        "In Progress",
+        "Review",
+        "Done"
+      ],
       "in_progress": "In Progress",
       "review": "Review",
       "done": "Done"
     }
   },
   "repos": {
-    "example-api": {"dev_branch": "dev", "release_branch": "main"}
+    "example-api": {
+      "dev_branch": "dev",
+      "release_branch": "main"
+    }
   }
 }
