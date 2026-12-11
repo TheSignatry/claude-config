@@ -82,6 +82,15 @@ sibling-folder requirement, enrollment, the three layers that keep personal
 state out of the repo and the zip, and the snapshot/restore workflow that is
 the only safety net for that state.
 
+### Plugins (`plugins/`)
+
+Claude Code plugins in progress. They sit outside `skills/`, so the skill
+tooling below doesn't lint, audit, or package them.
+
+- [`plugins/jira-workflow/`](plugins/jira-workflow/): two Claude Code skills that
+  draft Jira ticket updates into a review queue for a person to approve. It is
+  not installable yet; see its README.
+
 ### Skill tooling
 
 - **`schemas/skill-schema.json`** — the JSON Schema every skill's SKILL.md

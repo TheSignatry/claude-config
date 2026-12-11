@@ -1,0 +1,17 @@
+# jira-workflow (work in progress)
+
+Two Claude Code skills that keep Jira tickets in step with the work on them. Claude drafts the updates and queues them on a private review page. A person approves each one and posts the comments by hand. Approved status moves, field edits, and new tickets are made after that.
+
+- `skills/jira-ticket-flow`: drafts ticket updates at fixed moments (work started, plan agreed, progress, a question for a teammate, a decision, split, blocked, done), keeps the review queue and its page, and runs a drift check across Jira, GitHub, and plan notes.
+- `skills/jira-pr-sync`: drafts a comment and a forward status move for each pull request that opened, merged, or closed.
+- `rules/jira-rules.md`: the always-on rules these skills assume.
+
+This folder is the starting point for packaging the skills as one plugin; it is not installable yet. It sits outside `skills/`, so the org-skill lint, budget, and packaging scripts don't read it.
+
+## Configuration
+
+Copy `skills/jira-pr-sync/config.example.json` to `config.json` in the same folder and fill in your Jira site, GitHub org, repos folder, project workflows, and repos. `config.json` is never committed. The disclosure line in comments reads "reviewed by {your name}"; replace the placeholder with your own name.
+
+## Requirements
+
+Claude Code with the Atlassian connector, the GitHub CLI (`gh`) signed in, and Python 3. The review page also needs the claude-artifacts connector.
