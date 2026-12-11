@@ -43,7 +43,7 @@ If invoked with `--help` or `-h` alone, print the Usage block and stop.
 - `projects`: the Jira project keys to match, each with its status `flow` in forward order and which status names mean `in_progress`, `review`, and `done`. Workflows differ: one project may review in "Review", another in "Quality Review".
 - `repos`, per repo: `dev_branch` (where PRs land for testing; a merge there means review, not done), `release_branch` (where a merge means shipped; `main` when unset), and an optional `default_ticket` (the umbrella ticket for a repo whose PRs often carry no key, such as a data pipeline repo → PROJ-100).
 
-When the run shows the config is wrong or incomplete (`unconfigured_repos` in the script output, a status name a transition doesn't recognize), say so in the report and offer the exact JSON to add.
+When the run shows the config is wrong or incomplete (`unconfigured_repos` in the script output, a status name a transition doesn't recognize), say so in the report and offer to fix it through setup ("Adding repos later" in `../jira-ticket-flow/references/setup.md`).
 
 ## Step 1: Gather PRs
 
@@ -136,7 +136,7 @@ Below it:
 - **Flagged rows** are excluded unless the user names them. A row is flagged when it comes from a default ticket or `release_keys`, proposes `done` in an unconfigured repo, has no usable transition, or the ticket is assigned to someone else. The user keeps their own PR in scope, but someone else's ticket is theirs to update.
 - **Unlinked PRs by the user**: title, URL, and any `body_keys`. Other people's unlinked PRs are a count only.
 - **Already up to date**: the tickets whose events are all recorded and whose status already matches.
-- **Config gaps**: from `unconfigured_repos`, with the JSON to add.
+- **Config gaps**: from `unconfigured_repos`, with an offer to add them through setup.
 - The full text of each proposed comment, under its row number.
 
 With `--dry-run`, stop here. Otherwise queue every row in the shared Jira update queue, so the queue page shows it next to the other pending updates. Read `../jira-ticket-flow/references/queue.md` and follow its steps 0 to 2 (step 0 first applies any decisions already made on the queue page), with `source: "pr-sync"`, `moment: "pr"`, and the row's flags. Renumber the table's `#` column with the queue numbers it prints, and give the queue page's url. Then ask once: approve all unflagged rows, a list of row numbers, or none, here or on the queue page. The user may edit a row's wording or status in their reply; apply what they say.

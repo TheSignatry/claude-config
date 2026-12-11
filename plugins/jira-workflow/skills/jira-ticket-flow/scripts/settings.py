@@ -3,15 +3,21 @@
 Setup writes ~/.claude/state/jira-ticket-flow/settings.json; nothing else does. A missing,
 unreadable, or malformed file stops the caller with a message that names the problem,
 so a bad file never turns into a page that silently does nothing.
+
+  settings.py show                print the saved settings, or say there are none
+  settings.py save --in FILE      check FILE and save it as the settings
+  settings.py decline             stop the setup offer at session start until settings are saved
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
 
 SETTINGS = Path.home() / ".claude" / "state" / "jira-ticket-flow" / "settings.json"
+DECLINED = SETTINGS.with_name("setup-declined")  # the session-start hook skips its setup offer while this exists
 DEFAULTS = {"default_days": 14, "connector": "Atlassian MCP"}
 REQUIRED_TEXT = ("name", "repos_root", "jira_site", "github_owner")
 ROLES = ("in_progress", "review", "done")
@@ -63,7 +69,7 @@ def load(path: Path = SETTINGS) -> dict:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise SettingsError(f"no settings at {path}; run /jira-ticket-flow setup") from None
+        raise SettingsError(f"no settings at {path}; run /jira-workflow:jira-ticket-flow setup") from None
     except (OSError, json.JSONDecodeError) as err:
         raise SettingsError(f"could not read {path}: {err}") from None
     return check(raw)
@@ -75,3 +81,39 @@ def load_or_exit() -> dict:
         return load()
     except SettingsError as error:
         sys.exit(f"jira-ticket-flow settings: {error}")
+
+
+def save(settings: object, path: Path = SETTINGS) -> None:
+    """Check the settings and write them as given (defaults stay implicit). Clears a decline."""
+    check(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+    path.with_name(DECLINED.name).unlink(missing_ok=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("show")
+    write = sub.add_parser("save")
+    write.add_argument("--in", dest="infile", required=True, type=Path, help="the confirmed settings as JSON")
+    sub.add_parser("decline")
+    args = parser.parse_args()
+    if args.command == "show":
+        print(SETTINGS.read_text(encoding="utf-8") if SETTINGS.exists() else f"No settings yet at {SETTINGS}.")
+    elif args.command == "save":
+        try:
+            save(json.loads(args.infile.expanduser().read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError, SettingsError) as error:
+            sys.exit(f"not saved: {error}")
+        print(f"saved {SETTINGS}")
+    elif args.command == "decline":
+        DECLINED.parent.mkdir(parents=True, exist_ok=True)
+        DECLINED.touch()
+        print("setup offer turned off; run /jira-workflow:jira-ticket-flow setup any time")
+
+
+if __name__ == "__main__":
+    main()

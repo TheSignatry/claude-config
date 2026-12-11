@@ -1,7 +1,7 @@
 ---
 name: jira-ticket-flow
-description: "Keep a Jira ticket in step with the work on it. Drafts the update for each moment (work started at the first commit on a ticket branch, plan agreed, a progress milestone, a question for a teammate, a team-facing decision, scope split, blocked, done) and queues it for approval on the Jira update queue page. Never posts a comment: the user posts approved comments by hand. Also runs the drift check across Jira, GitHub, and plan notes. Use when one of those moments happens, without being asked; also when the user asks where a ticket or project stands or what is waiting in the Jira queue, approves rows by number or on the queue page, asks to apply queue decisions, says queued comments are posted, or wants a question or decision put on a ticket. PR events go through /jira-pr-sync."
-argument-hint: "start | plan | progress | question | decision | split | blocked | done | status [TICKET] | queue | apply | approve N ... | posted N ..."
+description: "Keep a Jira ticket in step with the work on it. Drafts the update for each moment (work started at the first commit on a ticket branch, plan agreed, a progress milestone, a question for a teammate, a team-facing decision, scope split, blocked, done) and queues it for approval on the Jira update queue page. Never posts a comment: the user posts approved comments by hand. Also runs the drift check across Jira, GitHub, and plan notes. Use when one of those moments happens, without being asked; also when the user asks where a ticket or project stands or what is waiting in the Jira queue, approves rows by number or on the queue page, asks to apply queue decisions, says queued comments are posted, wants a question or decision put on a ticket, or asks to set up the Jira workflow. PR events go through /jira-pr-sync."
+argument-hint: "setup | start | plan | progress | question | decision | split | blocked | done | status [TICKET] | queue | apply | approve N ... | posted N ..."
 ---
 
 # /jira-ticket-flow
@@ -24,7 +24,7 @@ Jira is what the team reads: progress, and the questions they need to answer. Mo
 
 ## Configuration and state
 
-- `~/.claude/state/jira-ticket-flow/settings.json` holds `name` (for the disclosure line), `jira_site` (pass it as `cloudId`), `connector` (the Atlassian connector's name, "Atlassian MCP" when unset), project flows, and each repo's `dev_branch` and `release_branch`. `scripts/settings.py` loads and checks it for both skills. A repo not in it is out of scope. Say so, and offer the JSON to add.
+- `~/.claude/state/jira-ticket-flow/settings.json` holds `name` (for the disclosure line), `jira_site` (pass it as `cloudId`), `connector` (the Atlassian connector's name, "Atlassian MCP" when unset), project flows, and each repo's `dev_branch` and `release_branch`. `scripts/settings.py` loads and checks it for both skills. A repo not in it is out of scope: say so, and offer to add it through setup. When a script stops on the settings, say what it reported and offer setup.
 - The queue, its page, and their state are covered in `references/queue.md`. How the page saves decisions and applies rows in Jira itself is in `python3 scripts/jira_queue.py --help`; read it when the page misbehaves or has to be remade.
 - Paths in this skill are relative to the skill folder.
 
@@ -64,6 +64,10 @@ Never edit an earlier decision comment; post a new one that replaces it. When it
 Read `references/queue.md` before queuing a draft, and whenever the user approves rows, says comments are posted, or asks to apply queue decisions or what is waiting in the queue. It covers picking up decisions made on the queue page, queuing, republishing the page, the preview, approval, confirming a post, and closing the loop.
 
 Before a session ends, list any pending drafts the user hasn't decided on, and any approved comments still waiting to be posted.
+
+## `setup`
+
+Run when the user asks, when the session-start note offers it and they accept, or when the settings are missing or broken. Read `references/setup.md` and follow it.
 
 ## `status`: the drift check
 
