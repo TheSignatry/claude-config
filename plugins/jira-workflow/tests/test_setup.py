@@ -66,6 +66,19 @@ class Hook(unittest.TestCase):
         self.assertIn("Jira is the system of record", text)
         self.assertNotIn("jira-workflow setup", text)
 
+    def test_relative_notes_dir_offers_setup(self):
+        self.write_settings(json.dumps(dict(GOOD, notes_dir="Plan Notes")))
+        self.assertIn("'notes_dir'", self.run_hook())
+
+    def test_notes_dir_command_prints_the_folder_or_none(self):
+        env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
+        command = [sys.executable, str(SCRIPTS / "settings.py"), "notes-dir"]
+        self.write_settings(json.dumps(GOOD))
+        self.assertEqual(subprocess.run(command, capture_output=True, text=True, env=env, check=True).stdout, "none\n")
+        self.write_settings(json.dumps(dict(GOOD, notes_dir="~/Plan Notes")))
+        printed = subprocess.run(command, capture_output=True, text=True, env=env, check=True).stdout
+        self.assertEqual(printed, str(self.home / "Plan Notes") + "\n")
+
     def test_no_offer_after_resume_clear_or_compact(self):
         for source in ("resume", "clear", "compact"):
             text = self.run_hook(source)

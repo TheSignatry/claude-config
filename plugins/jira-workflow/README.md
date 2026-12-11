@@ -10,9 +10,9 @@ This folder is the starting point for packaging the skills as one plugin; it is 
 
 ## First run and configuration
 
-At the first session after install, Claude offers to run setup (`/jira-workflow:jira-ticket-flow setup`) once it has answered your first request. Setup asks for your name and repos folder, proposes your Jira site, projects, workflows, GitHub org, and repos' branches, and saves nothing until you confirm. It asks for no passwords or tokens. Say no and the offer stops; run the command any time later.
+At the first session after install, Claude offers to run setup (`/jira-workflow:jira-ticket-flow setup`) once it has answered your first request. Setup asks for your name, repos folder, and where plan notes go, proposes your Jira site, projects, workflows, GitHub org, and repos' branches, and saves nothing until you confirm. It asks for no passwords or tokens. Say no and the offer stops; run the command any time later.
 
-Each person's settings live in `~/.claude/state/jira-ticket-flow/settings.json`, outside the plugin, so they are never committed or overwritten by an update: your name (for the disclosure line on comments), Jira site, GitHub org, repos folder, each project's status flow, and each repo's dev and release branches. `skills/jira-ticket-flow/settings.example.json` shows the shape. Both skills read it through `skills/jira-ticket-flow/scripts/settings.py`, which stops with a message naming the problem when the file is missing or incomplete.
+Each person's settings live in `~/.claude/state/jira-ticket-flow/settings.json`, outside the plugin, so they are never committed or overwritten by an update: your name (for the disclosure line on comments), Jira site, GitHub org, repos folder, where your plan notes go (optional), each project's status flow, and each repo's dev and release branches. `skills/jira-ticket-flow/settings.example.json` shows the shape. Both skills read it through `skills/jira-ticket-flow/scripts/settings.py`, which stops with a message naming the problem when the file is missing or incomplete.
 
 ## Requirements
 

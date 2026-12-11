@@ -10,6 +10,7 @@ If the person doesn't want to set up now, run `python3 scripts/settings.py decli
 
 - **Name**, as it should appear at the end of AI-drafted comments: "Drafted with AI assistance (Claude Code) and reviewed by {name}."
 - **Repos folder**: where their git clones live. Propose the parent folder of the current repo, if there is one.
+- **Plan notes folder** (`notes_dir`): where plan notes go, as Markdown files (`references/notes.md`). Suggest `~/Documents/Plan Notes`. It must be an absolute path and not inside a git repo, since repos stay clean. If they keep no plan notes, leave the key out.
 
 ## 2. Find, then propose
 
@@ -27,7 +28,7 @@ Work these out, then show them together in step 3. Don't ask one by one.
 
 ## 3. Confirm
 
-Show one summary: the name, repos folder, Jira site, GitHub org, each project's flow line, and one table of repos (repo, dev branch, release branch). Below it, ask two optional questions in one line each:
+Show one summary: the name, repos folder, plan notes folder, Jira site, GitHub org, each project's flow line, and one table of repos (repo, dev branch, release branch). Below it, ask two optional questions in one line each:
 
 - Does any repo have an umbrella ticket for pull requests that name no ticket (`default_ticket`, such as a data pipeline repo)?
 - Are there labels new tickets for a repo should get (`labels`)?
@@ -40,6 +41,7 @@ Write the confirmed settings as JSON to a scratchpad file and run `python3 scrip
 
 ```json
 {"name": "...", "jira_site": "example.atlassian.net", "github_owner": "example-org", "repos_root": "~/repos",
+ "notes_dir": "~/Documents/Plan Notes",
  "projects": {"PROJ": {"flow": ["To Do", "In Progress", "Review", "Done"],
                        "in_progress": "In Progress", "review": "Review", "done": "Done"}},
  "repos": {"example-api": {"dev_branch": "dev", "release_branch": "main"}}}

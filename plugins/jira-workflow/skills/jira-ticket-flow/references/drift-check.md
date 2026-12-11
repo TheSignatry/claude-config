@@ -2,7 +2,7 @@
 
 For the project (or one ticket), gather:
 
-- the open plans' `jira`, `branches`, and `prs`;
+- the open plans' `jira`, `branches`, and `prs`. Open plans have `status` draft, open, active, or blocked: `grep -lE '^status: (draft|open|active|blocked)$' {notes folder}/*/Plans/*.md`, with the folder from `python3 scripts/settings.py notes-dir`. With `none`, skip this and the plan checks below;
 - each ticket's status and assignee (one `searchJiraIssuesUsingJql` with `key in (...)`);
 - the user's open tickets in the configured projects: `assignee = currentUser() AND statusCategory != Done AND project in (...)`;
 - `gh pr list --author @me --state all --limit 30` in each repo, and the local ticket branches (`git branch --list`).

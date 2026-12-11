@@ -259,6 +259,18 @@ class Settings(unittest.TestCase):
             settings.load(HERE / "fixtures" / "no-such-settings.json")
         self.assertIn("setup", str(caught.exception))
 
+    def test_notes_dir_is_optional(self):
+        self.assertNotIn("notes_dir", settings.check(self.raw()))
+
+    def test_notes_dir_expands_home(self):
+        loaded = settings.check(dict(self.raw(), notes_dir="~/Plan Notes"))
+        self.assertEqual(loaded["notes_dir"], str(Path.home() / "Plan Notes"))
+
+    def test_notes_dir_must_be_an_absolute_folder(self):
+        for value in ("", "  ", "none", "Plan Notes", 3):
+            with self.subTest(value=value):
+                self.assertRefused(dict(self.raw(), notes_dir=value), "'notes_dir'")
+
     def test_page_uses_the_configured_connector(self):
         config = dict(CONFIG, connector="Jira (Work)")
         data = json.loads(q.page_data({"items": []}, config, {}, "r1"))

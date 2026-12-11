@@ -26,16 +26,17 @@ Jira is what the team reads: progress, and the questions they need to answer. Mo
 
 - `~/.claude/state/jira-ticket-flow/settings.json` holds `name` (for the disclosure line), `jira_site` (pass it as `cloudId`), `connector` (the Atlassian connector's name, "Atlassian MCP" when unset), project flows, and each repo's `dev_branch` and `release_branch`. `scripts/settings.py` loads and checks it for both skills. A repo not in it is out of scope: say so, and offer to add it through setup. When a script stops on the settings, say what it reported and offer setup.
 - The queue, its page, and their state are covered in `references/queue.md`. How the page saves decisions and applies rows in Jira itself is in `python3 scripts/jira_queue.py --help`; read it when the page misbehaves or has to be remade.
+- Plan notes: read `references/notes.md` before a step that reads or changes one. When `settings.py notes-dir` prints `none`, skip every plan-note step.
 - Paths in this skill are relative to the skill folder.
 
 ## Moments
 
-Run the matching mode when the moment happens in a session. Each mode reads the ticket first: `getJiraIssue` with `fields: ["summary", "status", "assignee", "parent", "issuelinks"]`, then `listJiraIssueComments`. Then it drafts the Jira change and updates the plan note.
+Run the matching mode when the moment happens in a session. Each mode reads the ticket first: `getJiraIssue` with `fields: ["summary", "status", "assignee", "parent", "issuelinks"]`, then `listJiraIssueComments`. Then it drafts the Jira change and updates the plan note (`references/notes.md`); only `plan` creates one.
 
 | Mode | When | Jira draft | Plan note |
 |---|---|---|---|
 | `start` | First commit on the ticket branch | Move to the project's `in_progress` status if the ticket is behind it. Comment `Work started in {repo} on branch {branch}.` only if no comment already names that branch | `status: active` (or `open` while the plan has an unanswered decision); add the branch to `branches` |
-| `plan` | A plan for non-trivial work is agreed | Comment: the approach in three to five plain lines | Log it |
+| `plan` | A plan for non-trivial work is agreed | Comment: the approach in three to five plain lines | Create the plan if there is none, with the ticket in `jira`; log it |
 | `progress` | A milestone the PR comments from `/jira-workflow:jira-pr-sync` don't cover: a staging deploy, a finished phase of a multi-part ticket, a change of approach the team should know about | Comment: what's done and what's next, in one to three plain lines. A deploy or test result only when the user or CI has stated it (rule 4) | Log it |
 | `question` | A clarifying question only a teammate can answer: an unclear requirement, missing access, someone else's call | Question comment (`references/comment-formats.md`) | Log it; add the question to the plan's "Open questions" |
 | `decision` | A technical choice that meets the bar under "Decisions" below, or the user asks | Decision comment (`references/comment-formats.md`) | Log it in the plan's "Decisions" section |

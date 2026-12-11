@@ -5,6 +5,7 @@ unreadable, or malformed file stops the caller with a message that names the pro
 so a bad file never turns into a page that silently does nothing.
 
   settings.py show                print the saved settings, or say there are none
+  settings.py notes-dir           print the plan notes folder as an absolute path, or "none"
   settings.py save --in FILE      check FILE and save it as the settings
   settings.py decline             stop the setup offer at session start until settings are saved
 """
@@ -61,7 +62,20 @@ def check(settings: object) -> dict:
     days = settings.get("default_days", DEFAULTS["default_days"])
     if not (isinstance(days, int) and not isinstance(days, bool) and days > 0):
         raise SettingsError("'default_days' must be a whole number above zero")
-    return {**DEFAULTS, **settings, "repos": filled}
+    checked = {**DEFAULTS, **settings, "repos": filled}
+    if "notes_dir" in settings:
+        checked["notes_dir"] = _notes_dir(settings["notes_dir"])
+    return checked
+
+
+def _notes_dir(value: object) -> str:
+    """The plan notes folder, absolute with ~ expanded; a relative path would put notes inside a repo."""
+    if not _text(value):
+        raise SettingsError("'notes_dir' must be a folder path; leave it out for no plan notes")
+    path = Path(value.strip()).expanduser()
+    if not path.is_absolute():
+        raise SettingsError("'notes_dir' must be an absolute path, such as ~/Documents/Plan Notes")
+    return str(path)
 
 
 def load(path: Path = SETTINGS) -> dict:
@@ -97,12 +111,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("show")
+    sub.add_parser("notes-dir")
     write = sub.add_parser("save")
     write.add_argument("--in", dest="infile", required=True, type=Path, help="the confirmed settings as JSON")
     sub.add_parser("decline")
     args = parser.parse_args()
     if args.command == "show":
         print(SETTINGS.read_text(encoding="utf-8") if SETTINGS.exists() else f"No settings yet at {SETTINGS}.")
+    elif args.command == "notes-dir":
+        print(load_or_exit().get("notes_dir", "none"))
     elif args.command == "save":
         try:
             save(json.loads(args.infile.expanduser().read_text(encoding="utf-8")))

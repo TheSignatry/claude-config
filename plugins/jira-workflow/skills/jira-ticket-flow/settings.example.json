@@ -3,6 +3,7 @@
   "jira_site": "your-site.atlassian.net",
   "github_owner": "your-github-org",
   "repos_root": "~/path/to/your/repos",
+  "notes_dir": "~/Documents/Plan Notes",
   "default_days": 14,
   "projects": {
     "PROJ": {
