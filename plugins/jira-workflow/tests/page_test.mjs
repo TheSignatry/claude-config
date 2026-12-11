@@ -53,12 +53,12 @@ class El {
   click() { (this._listeners.click || []).forEach(fn => fn({})); }
 }
 
-function setup({items, closedBase = 0, records = {}}) {
+function setup({items, closedBase = 0, records = {}, renderId = 'r1', meta = null, fromCache = false}) {
   const ids = {};
   for (const id of ['to-post', 'review', 'dbnote', 'approve-all', 'n-post', 'n-pending', 'post-empty', 'review-empty', 'n-closed', 'log', 'log-empty', 'page-data']) ids[id] = new El();
   ids['n-closed'].dataset.base = String(closedBase);
   ids['log'].appendChild(ids['log-empty']);
-  ids['page-data'].textContent = JSON.stringify({render_id: 'r1', site: 's', base: 'https://x/browse/', server: 'Atlassian MCP', auto: {}, claimed_comments: []});
+  ids['page-data'].textContent = JSON.stringify({render_id: renderId, site: 's', base: 'https://x/browse/', server: 'Atlassian MCP', auto: {}, claimed_comments: []});
   const cards = items.map(it => {
     const c = new El('article');
     Object.assign(c.dataset, {id: String(it.id), updated: 'u' + it.id, state: it.state, comment: it.comment ? '1' : '', ticket: it.ticket, change: it.change});
@@ -67,14 +67,18 @@ function setup({items, closedBase = 0, records = {}}) {
   });
   let snapshot = null;
   const store = {...records};
+  const metaDoc = {value: meta};
   const emit = () => snapshot({docs: Object.entries(store).map(([id, v]) => ({id, data: () => v}))});
   const db = {
     collection: () => ({onSnapshot: cb => { snapshot = cb; emit(); }}),
-    doc: path => ({
+    doc: path => path === 'meta/render' ? {
+      set: async v => { metaDoc.value = v; },
+      get: async () => ({exists: metaDoc.value !== null, data: () => metaDoc.value, metadata: {fromCache}}),
+    } : {
       set: async v => { store[path.split('/')[1]] = v; emit(); },
       delete: async () => { delete store[path.split('/')[1]]; emit(); },
       get: async () => ({data: () => null}),
-    }),
+    },
   };
   globalThis.document = {
     getElementById: id => ids[id] || null,
@@ -85,7 +89,7 @@ function setup({items, closedBase = 0, records = {}}) {
   globalThis.claude = globalThis.window.claude;
   globalThis.setTimeout = () => 0;
   globalThis.clearTimeout = () => {};
-  return {ids, cards, store, emit, db};
+  return {ids, cards, store, emit, db, metaDoc};
 }
 
 async function run(state) {
@@ -179,6 +183,25 @@ const check = (name, fn) => { fn(); passed++; console.log('ok', name); };
     assert.match(t.ids.dbnote.textContent, /^Rows you finish here/);
     assert.equal(t.ids['n-post'].textContent, 2);
   });
+}
+
+// 6. The page claims meta/render when it is the newest render, and only then.
+{
+  const mine = '20261211T193000000000-aaaa1111';
+  const claims = [
+    ['claims an empty slot', null, mine],
+    ['claims over an older timed render', {id: '20261211T180000000000-bbbb2222'}, mine],
+    ['claims over an old untimed id', {id: 'f3a9c0d1e2b4a5c6'}, mine],
+    ['leaves a newer render alone', {id: '20261211T200000000000-cccc3333'}, '20261211T200000000000-cccc3333'],
+  ];
+  for (const [name, meta, want] of claims) {
+    const t = await run(setup({items, renderId: mine, meta}));
+    await new Promise(r => setImmediate(r));
+    check(name, () => assert.equal(t.metaDoc.value && t.metaDoc.value.id, want));
+  }
+  const cached = await run(setup({items, renderId: mine, meta: {id: '20261211T180000000000-bbbb2222'}, fromCache: true}));
+  await new Promise(r => setImmediate(r));
+  check('never claims from a cached read', () => assert.equal(cached.metaDoc.value.id, '20261211T180000000000-bbbb2222'));
 }
 
 console.log(`${passed} page checks passed`);

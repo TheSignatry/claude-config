@@ -19,8 +19,8 @@ the user to post it in Jira), then posted, rejected, or failed.
 
 The page writes each decision to its artifact db as decisions/{id}:
   {"id": 12, "action": "approve" | "reject" | "posted" | "applying" | "done",
-   "comment": "edited text" (optional), "item_updated": the item's "updated" stamp
-   when the page rendered it, "result" and "notes" (done only)}
+   "comment": "edited text" (optional), "item_updated": the item's draft stamp (see
+   draft_stamp) when the page rendered it, "result" and "notes" (done only)}
 "applying" and "done" come from the page's own Jira calls, which it makes only for
 rows auto_spec() allows: no flags; a real ticket in a configured project, or a new
 ticket in the strict shape below; field edits only to description, summary, labels,
@@ -104,7 +104,14 @@ PAGE_FIELDS = ("description", "summary", "labels", "assignee")  # field edits th
 NEW_TICKET_KEYS = {"project", "type", "summary", "description", "labels", "assignee", "parent", "links"}
 TICKET_KEY = re.compile(r"^([A-Z][A-Z0-9]*)-\d+$")
 COMMENT_ID = re.compile(r"focusedCommentId=(\d+)")
-ALLOWED_FROM = {"approve": ("pending",), "reject": ("pending", "approved"), "posted": ("approved",),
+# Printed to stderr by set, show, and render, which every session runs, so a session working
+# from older skill text still sees it.
+PICKUP_REMINDER = ("Reminder: pick up the queue page's decisions first (jira-ticket-flow queue step 0). "
+                   "The user may already have approved, posted, or finished these rows on the page; "
+                   "a row the page shows as posted needs no post. Publish only a page rendered after "
+                   "the last publish, and save its render id to meta/render.")
+ALREADY = {"approve": "approved", "reject": "rejected", "posted": "posted", "done": "posted"}  # skip these quietly
+ALLOWED_FROM = {"approve": ("pending", "approved"), "reject": ("pending", "approved"), "posted": ("approved",),
                 "applying": ("pending", "approved"), "done": ("pending", "approved")}  # page action: item states it fits
 
 
@@ -119,7 +126,10 @@ def age_days(stamp: str) -> float:
 def load() -> dict:
     if not QUEUE.exists():
         return {"next_id": 1, "items": []}
-    return json.loads(QUEUE.read_text(encoding="utf-8"))
+    queue = json.loads(QUEUE.read_text(encoding="utf-8"))
+    for item in queue["items"]:
+        item.setdefault("drafted", item["updated"])  # rows queued before the draft stamp existed
+    return queue
 
 
 def save(queue: dict) -> None:
@@ -146,11 +156,14 @@ def add(queue: dict, drafts: list[dict]) -> tuple[list[int], list[int]]:
             kept.append(match["id"])
             continue
         if match:
-            match.update(fields, updated=now())
+            if any(match.get(k) != v for k, v in fields.items()):  # the same draft again changes nothing
+                stamp = now()
+                match.update(fields, updated=stamp, drafted=stamp)
             ids.append(match["id"])
             continue
+        stamp = now()
         item = {"id": queue["next_id"], **fields, "state": "pending",
-                "created": now(), "updated": now(), "result": ""}
+                "created": stamp, "updated": stamp, "drafted": stamp, "result": ""}
         queue["next_id"] += 1
         queue["items"].append(item)
         ids.append(item["id"])
@@ -166,11 +179,12 @@ def set_state(queue: dict, ids: list[int], state: str, result: str, comment: str
     if comment is not None and len(ids) != 1:
         sys.exit("--comment-file applies to one item at a time")
     for n in ids:
-        found[n].update(state=state, result=result or found[n]["result"], updated=now())
+        stamp = now()
+        found[n].update(state=state, result=result or found[n]["result"], updated=stamp)
         if comment is not None:
-            found[n]["comment"] = comment
+            found[n].update(comment=comment, drafted=stamp)
         if comment_only:
-            found[n].update(status_from=None, status_to=None, fields=None)
+            found[n].update(status_from=None, status_to=None, fields=None, drafted=stamp)
 
 
 def read_decisions(path: Path) -> list:
@@ -180,10 +194,17 @@ def read_decisions(path: Path) -> list:
     return [r.get("data") if isinstance(r, dict) and "data" in r else r for r in records]
 
 
+def draft_stamp(item: dict) -> str:
+    """When the row's draft last changed. Page decisions carry it as item_updated, so a
+    state change (approved, posted) never turns a decision stale; a new draft does.
+    Items queued before "drafted" existed fall back to "updated"."""
+    return item.get("drafted") or item["updated"]
+
+
 def stale_reason(item: dict | None, decision: dict) -> str:
     if item is None:
         return "no such item in the queue"
-    if decision.get("item_updated") != item["updated"]:
+    if decision.get("item_updated") != draft_stamp(item):
         return "the draft changed after this decision"
     if decision["action"] == "posted" and decision.get("approved") is True and item["state"] == "pending" \
             and item.get("comment"):
@@ -213,12 +234,11 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
             report["stale"].append({"id": n if type(n) is int else None, "reason": "malformed decision"})
             continue
         item = items.get(n)
-        if action == "done" and item is not None and item["state"] == "posted":
-            continue  # already recorded from an earlier pickup
-        if action == "reject" and item is not None and item["state"] == "rejected":
-            continue  # already recorded; checked before the stale test, which applying a reject trips
+        if item is not None and item["state"] == ALREADY.get(action) and \
+                not (action == "approve" and comment is not None and comment.strip() != (item.get("comment") or "").strip()):
+            continue  # already true, recorded by Claude or an earlier pickup
         if action == "done" and item is not None and item["state"] in OPEN_STATES \
-                and decision.get("item_updated") != item["updated"]:
+                and decision.get("item_updated") != draft_stamp(item):
             # The page changed Jira, then the draft was replaced: record what Jira now holds.
             item.update(state="posted", result=result, updated=now())
             report["done"].append({"id": n, "result": result, "notes": notes + [
@@ -414,11 +434,11 @@ def item_html(item: dict, base: str, auto: bool) -> str:
         fields = f'<p class="meta">Field edits</p><dl class="fields">{definition_rows(item["fields"])}</dl>'
     comment = f'<pre class="comment">{esc(item["comment"])}</pre>' if item.get("comment") else ""
     plan = f'<p class="meta">Plan: {esc(item["plan"])}</p>' if item.get("plan") else ""
-    return f"""<article class="item{' flagged' if flags else ''}" data-id="{item['id']}" data-updated="{esc(item['updated'])}" data-state="{esc(item['state'])}" data-comment="{'1' if item.get('comment') else ''}" data-ticket="{esc(item['ticket'])}" data-change="{esc(change_text(item))}">
+    return f"""<article class="item{' flagged' if flags else ''}" data-id="{item['id']}" data-updated="{esc(draft_stamp(item))}" data-state="{esc(item['state'])}" data-comment="{'1' if item.get('comment') else ''}" data-ticket="{esc(item['ticket'])}" data-change="{esc(change_text(item))}">
   <div class="num">{item['id']}</div>
   <div class="body">
     <h3>{ticket_link(item['ticket'], base)} <span>{esc(item.get('title'))}</span></h3>
-    <p class="meta">{esc(item.get('repo'))} · {esc(item.get('source'))} · {esc(item.get('moment'))} · drafted <span class="nw">{esc(item['updated'][:16].replace('T', ' '))}</span></p>
+    <p class="meta">{esc(item.get('repo'))} · {esc(item.get('source'))} · {esc(item.get('moment'))} · drafted <span class="nw">{esc(draft_stamp(item)[:16].replace('T', ' '))}</span></p>
     {status}{new_ticket}{fields}{comment}
     {f'<ul class="flags">{flags}</ul>' if flags else ''}{plan}
     {actions_html(item, auto)}
@@ -1036,11 +1056,21 @@ async function createTicket(t) {
   return key;
 }
 
+// Render ids start with their UTC render time, so a later render sorts higher. Ids made
+// before that (16 hex characters) count as older than any timed one.
+function renderTime(id) { return /^\d{8}T\d{12}-[0-9a-f]+$/.test(String(id || '')) ? String(id) : ''; }
+
+// The page acts in Jira only while meta/render names it or an older render. It claims the
+// slot when it is newer, so a session that publishes without saving the id doesn't disable
+// it, and a tab left on an older render still refuses. Never judged or claimed from a cache.
 async function current() {
   const snap = await db.doc('meta/render').get();
-  if (!snap.exists || (snap.metadata && snap.metadata.fromCache)) return false;
-  const data = snap.data();
-  return !!data && data.id === DATA.render_id;
+  if (snap.metadata && snap.metadata.fromCache) return false;
+  const live = snap.exists ? (snap.data() || {}).id : '';
+  if (live === DATA.render_id) return true;
+  if (renderTime(live) >= renderTime(DATA.render_id)) return false;
+  await db.doc('meta/render').set({id: DATA.render_id});
+  return true;
 }
 
 function jiraError(err, write) {
@@ -1054,6 +1084,8 @@ function jiraError(err, write) {
     ? 'Jira did not answer clearly, so the change may or may not have gone through. Try again: the page re-reads the ticket first.'
     : 'Jira did not answer. Try again in a moment.';
 }
+
+const OUT_OF_DATE = 'This page is older than the latest version, so it can\'t apply this in Jira. Reload it, or click Leave it for Claude to save your click. If a reload doesn\'t help, ask Claude to republish the queue page.';
 
 function stop(card, text) {
   showError(card, text);
@@ -1083,7 +1115,7 @@ async function prepare(card) {
   showError(card, '');
   showLeave(card, false);
   try {
-    if (!(await current())) return stop(card, 'This page is older than the queue, or its version could not be confirmed. Reload it before applying.');
+    if (!(await current())) return stop(card, OUT_OF_DATE);
     const myId = await whoAmI();
     let lines = [];
     let plan;
@@ -1163,7 +1195,7 @@ async function applyNow(card) {
   part(card, '.confirm').hidden = true;
   showError(card, '');
   try {
-    if (!(await current())) return stop(card, 'This page is older than the queue. Reload it before applying.');
+    if (!(await current())) return stop(card, OUT_OF_DATE);
     if (spec.new_ticket) return await applyTicket(card, spec, plan);
     const myId = await whoAmI();
     const issue = await readIssue(spec.key, spec);
@@ -1266,6 +1298,7 @@ use('db').then(found => {
     note.textContent = 'Saved decisions could not be loaded. Approve by number in the Claude Code chat.';
     paintAll();
   });
+  current().catch(() => {});  // claim meta/render if this is the newest render
   if (Object.keys(AUTO).length === 0) return;
   use('mcp').then(async found => {
     if (!found) return;
@@ -1315,19 +1348,22 @@ def main() -> None:
         set_state(queue, args.ids, args.state, args.result, comment, args.comment_only)
         save(queue)
         print(f"set {' '.join(map(str, args.ids))} to {args.state}")
+        print(PICKUP_REMINDER, file=sys.stderr)
     elif args.command == "show":
         item = next((i for i in queue["items"] if i["id"] == args.id), None)
         if item is None:
             sys.exit(f"no queue item numbered {args.id}")
         print(item.get("comment") or "")
+        print(PICKUP_REMINDER, file=sys.stderr)
     elif args.command == "render":
         out = args.out.expanduser() / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
         config = load_settings()
-        render_id = secrets.token_hex(8)
+        render_id = f"{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%S%f}-{secrets.token_hex(4)}"  # sorts by time; see PAGE_SCRIPT current()
         out.write_text(render(queue, config, render_id), encoding="utf-8")
         print(out)
         print("render id:", render_id)
+        print(PICKUP_REMINDER, file=sys.stderr)
     elif args.command == "apply":
         report = apply_decisions(queue, read_decisions(args.infile.expanduser()))
         if report["applied"] or report["done"] or report["claimed_posted"]:

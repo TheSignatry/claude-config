@@ -10,7 +10,9 @@ All data here is synthetic.
 import copy
 import json
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -152,6 +154,67 @@ class Add(unittest.TestCase):
         self.assertEqual(kept, ids)
         self.assertEqual(queue["items"][0]["comment"], "c")
 
+
+class DraftStamp(unittest.TestCase):
+    """A page decision stays good across state changes; only a new draft makes it stale."""
+
+    def queued(self, **draft):
+        queue = {"next_id": 1, "items": []}
+        q.add(queue, [dict({"ticket": "PROJ-5", "source": "ticket-flow", "moment": "start", "comment": "c"}, **draft)])
+        return queue, queue["items"][0]
+
+    def test_a_plain_set_keeps_page_decisions_good(self):
+        queue, row = self.queued()
+        stamp = row["drafted"]
+        q.set_state(queue, [row["id"]], "approved", "", None)
+        self.assertEqual(row["drafted"], stamp)
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "item_updated": stamp}])
+        self.assertEqual(report["claimed_posted"], [row["id"]])
+
+    def test_new_wording_makes_page_decisions_stale(self):
+        queue, row = self.queued()
+        stamp = row["drafted"]
+        with mock.patch.object(q, "now", return_value="2099-01-01T00:00:00+00:00"):
+            q.set_state(queue, [row["id"]], "approved", "", "new words")
+        self.assertNotEqual(row["drafted"], stamp)
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "item_updated": stamp}])
+        self.assertEqual(report["stale"][0]["reason"], "the draft changed after this decision")
+
+    def test_the_same_draft_again_changes_nothing(self):
+        queue, row = self.queued()
+        before = dict(row)
+        q.add(queue, [{"ticket": "PROJ-5", "source": "ticket-flow", "moment": "start", "comment": "c"}])
+        self.assertEqual(row, before)
+
+    def test_decisions_already_true_are_skipped(self):
+        queue, row = self.queued()
+        q.set_state(queue, [row["id"]], "approved", "", None)
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "approve", "item_updated": row["drafted"]}])
+        self.assertEqual((report["applied"], report["stale"]), ([], []))
+        q.set_state(queue, [row["id"]], "posted", "https://example/5", None)
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "item_updated": row["drafted"]}])
+        self.assertEqual((report["claimed_posted"], report["stale"]), ([], []))
+
+    def test_new_wording_for_an_approved_row_is_reported_as_edited(self):
+        queue, row = self.queued()
+        q.set_state(queue, [row["id"]], "approved", "", None)
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "approve", "comment": "better",
+                                            "item_updated": row["drafted"]}])
+        self.assertEqual(report["edited"], [{"id": row["id"], "comment": "better"}])
+
+    def test_done_made_before_a_plain_set_has_no_note(self):
+        queue, row = self.queued()
+        stamp = row["drafted"]
+        q.set_state(queue, [row["id"]], "approved", "", None)
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "done", "item_updated": stamp,
+                                            "result": "https://example/5", "notes": []}])
+        self.assertEqual(report["done"], [{"id": row["id"], "result": "https://example/5", "notes": []}])
+
+    def test_rows_from_before_the_stamp_get_one_on_load(self):
+        path = Path(tempfile.mkdtemp()) / "queue.json"
+        path.write_text(json.dumps({"next_id": 2, "items": [{"id": 1, "updated": "2026-12-01T00:00:00+00:00"}]}))
+        with mock.patch.object(q, "QUEUE", path):
+            self.assertEqual(q.load()["items"][0]["drafted"], "2026-12-01T00:00:00+00:00")
 
 class Settings(unittest.TestCase):
     def raw(self):
