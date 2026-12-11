@@ -49,4 +49,4 @@ Leave out `default_days` (14) and `connector` ("Atlassian MCP") unless the perso
 
 ## Adding repos later
 
-When `/jira-pr-sync` reports `unconfigured_repos`, offer to add them: run step 2's repo proposal for just those repos, confirm them in one table, merge them into the saved settings, and save.
+When `/jira-workflow:jira-pr-sync` reports `unconfigured_repos`, offer to add them: run step 2's repo proposal for just those repos, confirm them in one table, merge them into the saved settings, and save.

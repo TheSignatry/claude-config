@@ -10,7 +10,7 @@ For the project (or one ticket), gather:
 Report mismatches as a short list, and fix nothing outside the queue:
 
 - the current branch's ticket isn't in its plan's `jira`;
-- a PR has merged but the ticket hasn't moved (offer `/jira-pr-sync`);
+- a PR has merged but the ticket hasn't moved (offer `/jira-workflow:jira-pr-sync`);
 - a plan is active but its ticket is Done or Canceled, or the reverse;
 - a ticket assigned to the user is In Progress but has no plan, branch, or PR;
 - a ticket branch has commits but no PR, and nothing new in 14 days. Branches with no commits of their own are skipped.

@@ -1,6 +1,6 @@
 # Queue, preview, approve, post
 
-Both Jira skills use these steps. This file is in the `jira-ticket-flow` skill folder, and `jira_queue.py` below is that folder's `scripts/jira_queue.py`. From `/jira-pr-sync`, the folder is `../jira-ticket-flow` from its own skill folder.
+Both Jira skills use these steps. This file is in the `jira-ticket-flow` skill folder, and `jira_queue.py` below is that folder's `scripts/jira_queue.py`. From `/jira-workflow:jira-pr-sync`, the folder is `../jira-ticket-flow` from its own skill folder.
 
 State lives in `~/.claude/state/jira-ticket-flow/`: `queue.json`, kept by `jira_queue.py` (never edit it by hand), and `artifact.json`, which holds the queue page's artifact `slug` and `url`. How the page itself works is in `jira_queue.py --help`.
 
