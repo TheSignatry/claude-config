@@ -67,7 +67,7 @@ import secrets
 import sys
 from pathlib import Path
 
-from settings import SettingsError, load as load_settings
+from settings import load_or_exit as load_settings
 
 STATE_DIR = Path.home() / ".claude" / "state" / "jira-ticket-flow"
 QUEUE = STATE_DIR / "queue.json"
@@ -82,6 +82,8 @@ PAGE_FIELDS = ("description", "summary", "labels", "assignee")  # field edits th
 NEW_TICKET_KEYS = {"project", "type", "summary", "description", "labels", "assignee", "parent", "links"}
 TICKET_KEY = re.compile(r"^([A-Z][A-Z0-9]*)-\d+$")
 COMMENT_ID = re.compile(r"focusedCommentId=(\d+)")
+ALLOWED_FROM = {"approve": ("pending",), "reject": ("pending", "approved"), "posted": ("approved",),
+                "applying": ("pending", "approved"), "done": ("pending", "approved")}  # page action: item states it fits
 
 
 def now() -> str:
@@ -161,12 +163,10 @@ def stale_reason(item: dict | None, decision: dict) -> str:
         return "no such item in the queue"
     if decision.get("item_updated") != item["updated"]:
         return "the draft changed after this decision"
-    allowed = {"approve": ("pending",), "reject": ("pending", "approved"), "posted": ("approved",),
-               "applying": ("pending", "approved"), "done": ("pending", "approved")}
     if decision["action"] == "posted" and decision.get("approved") is True and item["state"] == "pending" \
             and item.get("comment"):
         return ""  # approved on the page and posted without Claude in between
-    if item["state"] not in allowed[decision["action"]]:
+    if item["state"] not in ALLOWED_FROM[decision["action"]]:
         return f"item is {item['state']}"
     return ""
 
@@ -185,7 +185,7 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
             continue
         n, action, comment = decision.get("id"), decision.get("action"), decision.get("comment")
         result, notes = decision.get("result", ""), decision.get("notes", [])
-        if type(n) is not int or action not in ("approve", "reject", "posted", "applying", "done") or \
+        if type(n) is not int or action not in ALLOWED_FROM or \
                 not (comment is None or isinstance(comment, str)) or not isinstance(result, str) or \
                 not (isinstance(notes, list) and all(isinstance(x, str) for x in notes)):
             report["stale"].append({"id": n if type(n) is int else None, "reason": "malformed decision"})
@@ -253,8 +253,7 @@ def list_items(queue: dict, state: str | None) -> str:
 
 
 def jira_base(config: dict) -> str:
-    site = config.get("jira_site")
-    return f"https://{site}/browse/" if site else ""
+    return f"https://{config['jira_site']}/browse/"
 
 
 def account_id(value: object) -> str | None:
@@ -294,7 +293,7 @@ def page_new_ticket(item: dict, config: dict) -> dict | None:
     ticket = item.get("new_ticket")
     if not isinstance(ticket, dict) or not set(ticket) <= NEW_TICKET_KEYS:
         return None
-    if ticket.get("project") not in (config.get("projects") or {}):
+    if ticket.get("project") not in config["projects"]:
         return None
     if not all(isinstance(ticket.get(k), str) and ticket[k].strip() for k in ("type", "summary", "description")):
         return None
@@ -331,10 +330,10 @@ def auto_spec(item: dict, config: dict) -> dict | None:
         new_ticket = page_new_ticket(item, config)
         if not new_ticket or item.get("comment") or item.get("status_to") or item.get("fields"):
             return None
-        project = (config.get("projects") or {}).get(new_ticket["project"]) or {}
+        project = config["projects"][new_ticket["project"]]
     else:
         match = TICKET_KEY.match(item.get("ticket") or "")
-        project = (config.get("projects") or {}).get(match.group(1)) if match else None
+        project = config["projects"].get(match.group(1)) if match else None
         if not project:
             return None
     fields = None
@@ -342,7 +341,7 @@ def auto_spec(item: dict, config: dict) -> dict | None:
         fields = page_fields(item)
         if not fields:
             return None
-    flow = project.get("flow") or []
+    flow = project["flow"]
     if item.get("status_to") and item["status_to"] not in flow:
         return None
     # A pending row with a comment is acted on only after Approve on the page moves it to
@@ -387,16 +386,10 @@ def item_html(item: dict, base: str, auto: bool) -> str:
         status = (f'<p class="move"><span>{esc(item.get("status_from") or "?")}</span>'
                   f'<span class="arrow" aria-hidden="true">&rarr;</span>'
                   f'<b>{esc(item["status_to"])}</b></p>')
-    new_ticket = ""
-    if item.get("new_ticket"):
-        rows = "".join(f"<dt>{esc(k)}</dt><dd>{esc(json.dumps(v) if not isinstance(v, str) else v)}</dd>"
-                       for k, v in item["new_ticket"].items())
-        new_ticket = f'<dl class="fields">{rows}</dl>'
+    new_ticket = f'<dl class="fields">{definition_rows(item["new_ticket"])}</dl>' if item.get("new_ticket") else ""
     fields = ""
     if item.get("fields"):
-        rows = "".join(f"<dt>{esc(k)}</dt><dd>{esc(json.dumps(v) if not isinstance(v, str) else v)}</dd>"
-                       for k, v in item["fields"].items())
-        fields = f'<p class="meta">Field edits</p><dl class="fields">{rows}</dl>'
+        fields = f'<p class="meta">Field edits</p><dl class="fields">{definition_rows(item["fields"])}</dl>'
     comment = f'<pre class="comment">{esc(item["comment"])}</pre>' if item.get("comment") else ""
     plan = f'<p class="meta">Plan: {esc(item["plan"])}</p>' if item.get("plan") else ""
     return f"""<article class="item{' flagged' if flags else ''}" data-id="{item['id']}" data-updated="{esc(item['updated'])}" data-state="{esc(item['state'])}" data-comment="{'1' if item.get('comment') else ''}" data-ticket="{esc(item['ticket'])}" data-change="{esc(change_text(item))}">
@@ -411,11 +404,25 @@ def item_html(item: dict, base: str, auto: bool) -> str:
 </article>"""
 
 
+def definition_rows(mapping: dict) -> str:
+    return "".join(f"<dt>{esc(k)}</dt><dd>{esc(v if isinstance(v, str) else json.dumps(v))}</dd>"
+                   for k, v in mapping.items())
+
+
+def mark_posted_buttons(act: str, auto: bool) -> str:
+    """Mark posted, plus on an auto row the version that also applies the row in Jira."""
+    buttons = f'<button data-act="{act}" class="nojira">Mark posted</button>'
+    if auto:
+        buttons += '<button data-act="prepare" class="jira" hidden>Mark posted</button>'
+    return buttons
+
+
 def actions_html(item: dict, auto: bool) -> str:
     """Decision controls; the page script shows them once the artifact db answers.
     On an auto row, the .jira buttons replace the .nojira ones once the connector answers."""
     has_comment = bool(item.get("comment"))
-    if item["state"] == "pending" and has_comment:
+    review_comment = item["state"] == "pending" and has_comment
+    if review_comment:
         # Approve moves the card to "to post" on the page itself; Mark posted then finishes it.
         buttons = ('<button data-act="approve" class="go">Approve</button><button data-act="reject">Reject</button>'
                    '<button data-act="edit">Edit wording</button>')
@@ -425,29 +432,22 @@ def actions_html(item: dict, auto: bool) -> str:
             approve += '<button data-act="prepare" class="go jira" hidden>Approve and apply in Jira</button>'
         buttons = approve + '<button data-act="reject">Reject</button>'
     elif has_comment:
-        posted = '<button data-act="posted" class="nojira">Mark posted</button>'
-        if auto:
-            posted += '<button data-act="prepare" class="jira" hidden>Mark posted</button>'
         buttons = ('<button data-act="copy" class="go">Copy comment</button>'
-                   f'{posted}<button data-act="reject">Reject</button>')
+                   f'{mark_posted_buttons("posted", auto)}<button data-act="reject">Reject</button>')
     else:
         buttons = '<button data-act="reject">Reject</button>'
         if auto:  # approved in the chat or earlier on this page; nothing to post first
             buttons = '<button data-act="prepare" class="go jira" hidden>Apply in Jira</button>' + buttons
-    editor = ""
-    if item["state"] == "pending" and has_comment:
+    editor = post = ""
+    if review_comment:
         editor = ('<div class="editor" hidden><label>Wording to approve'
                   f'<textarea rows="6">{esc(item["comment"])}</textarea></label>'
                   '<p class="hint">No Restricted data (IT15): no account numbers, government IDs, '
                   'health details, or credentials. Claude rechecks edited wording before it is shown for posting.</p>'
                   '<div class="row"><button data-act="approve-edit" class="go">Approve with these words</button>'
                   '<button data-act="cancel">Cancel</button></div></div>')
-    post = ""
-    if item["state"] == "pending" and has_comment:
-        mark = '<button data-act="posted-here" class="nojira">Mark posted</button>'
-        if auto:
-            mark += '<button data-act="prepare" class="jira" hidden>Mark posted</button>'
-        post = f'<div class="row post" hidden><button data-act="copy" class="go">Copy comment</button>{mark}</div>'
+        post = ('<div class="row post" hidden><button data-act="copy" class="go">Copy comment</button>'
+                f'{mark_posted_buttons("posted-here", auto)}</div>')
     confirm = ""
     if auto:
         confirm = ('<div class="confirm" hidden><p>Apply now will:</p><ul></ul>'
@@ -460,19 +460,17 @@ def actions_html(item: dict, auto: bool) -> str:
             '<div class="row leave" hidden><button data-act="leave">Leave it for Claude</button></div>')
 
 
-def page_data(queue: dict, config: dict, render_id: str) -> str:
+def page_data(queue: dict, config: dict, auto: dict, render_id: str) -> str:
     """JSON for the page script, safe inside a <script> element."""
-    auto = {i["id"]: spec for i in queue["items"] if i["state"] in OPEN_STATES
-            and (spec := auto_spec(i, config))}
     claimed = sorted({m.group(1) for i in queue["items"] for m in COMMENT_ID.finditer(i.get("result") or "")})
-    data = {"render_id": render_id, "site": config.get("jira_site", ""), "base": jira_base(config),
+    data = {"render_id": render_id, "site": config["jira_site"], "base": jira_base(config),
             "server": config["connector"], "auto": auto, "claimed_comments": claimed}
     return json.dumps(data).replace("<", "\\u003c")
 
 
 def render(queue: dict, config: dict, render_id: str) -> str:
     base = jira_base(config)
-    auto_ids = {i["id"] for i in queue["items"] if i["state"] in OPEN_STATES and auto_spec(i, config)}
+    auto = {i["id"]: spec for i in queue["items"] if i["state"] in OPEN_STATES and (spec := auto_spec(i, config))}
     pending = [i for i in queue["items"] if i["state"] == "pending"]
     approved = [i for i in queue["items"] if i["state"] == "approved"]
     closed = sorted((i for i in queue["items"] if i["state"] not in OPEN_STATES
@@ -480,8 +478,8 @@ def render(queue: dict, config: dict, render_id: str) -> str:
                     key=lambda i: i["updated"], reverse=True)
     flagged = sum(1 for i in pending if i["flags"])
     tickets = len({i["ticket"] for i in pending})
-    to_post = "\n".join(item_html(i, base, i["id"] in auto_ids) for i in approved)
-    cards = "\n".join(item_html(i, base, i["id"] in auto_ids) for i in pending)
+    to_post = "\n".join(item_html(i, base, i["id"] in auto) for i in approved)
+    cards = "\n".join(item_html(i, base, i["id"] in auto) for i in pending)
     closed_rows = "\n".join(
         f"<tr><td class=\"n\">{i['id']}</td><td>{ticket_link(i['ticket'], base)}</td><td>{esc(change_text(i))}</td>"
         f"<td>{esc(i['state'])}</td><td>{esc(i['updated'][:10])}</td><td>{result_html(i['result'])}</td></tr>"
@@ -583,7 +581,7 @@ button:focus-visible,textarea:focus-visible{{outline:3px solid var(--accent);out
 <thead><tr><th>#</th><th>Ticket</th><th>Change</th><th>State</th><th>Date</th><th>Result</th></tr></thead>
 <tbody id="log">{closed_rows}</tbody></table></div>
 </main>
-<script type="application/json" id="page-data">{page_data(queue, config, render_id)}</script>
+<script type="application/json" id="page-data">{page_data(queue, config, auto, render_id)}</script>
 <script>{PAGE_SCRIPT}</script>
 </body></html>
 """
@@ -623,7 +621,7 @@ function toPost(card, d) {
 }
 
 function place(card, d) {
-  const home = document.getElementById(toPost(card, d) ? 'to-post' : (card.dataset.state === 'pending' ? 'review' : 'to-post'));
+  const home = document.getElementById(!toPost(card, d) && card.dataset.state === 'pending' ? 'review' : 'to-post');
   if (card.parentElement === home) return;
   const after = [...home.children].find(c => Number(c.dataset.id) > Number(card.dataset.id));
   home.insertBefore(card, after || null);
@@ -636,8 +634,8 @@ function decisionText(d, card) {
   }
   if (d.action === 'applying') return 'Applying in Jira did not finish, or is running now. Try again: the page re-reads the ticket before changing anything.';
   if (d.action === 'approve' && typeof d.comment === 'string') return 'Approved here, with the edited wording below. Claude checks the new wording, then it moves to the posting list.';
-  if (d.action === 'approve' && card && toPost(card, d)) return 'Approved. Copy the comment, post it in Jira, then click Mark posted.';
-  if (d.action === 'posted' && card && card.dataset.state === 'pending') return 'Marked posted. Claude checks the comment is on the ticket, then makes any other change on this row.';
+  if (d.action === 'approve' && toPost(card, d)) return 'Approved. Copy the comment, post it in Jira, then click Mark posted.';
+  if (d.action === 'posted' && card.dataset.state === 'pending') return 'Marked posted. Claude checks the comment is on the ticket, then makes any other change on this row.';
   return `${WORDS[d.action] || 'Decided'} here. Claude applies it the next time it works the queue.`;
 }
 
@@ -729,6 +727,11 @@ function paint(card) {
   edited.textContent = typeof d.comment === 'string' ? d.comment : '';
 }
 
+// What "Approve all unflagged" counts and approves: undecided, unflagged drafts still on show.
+function approvable(c) {
+  return c.dataset.state === 'pending' && !c.classList.contains('flagged') && !decided.has(c.dataset.id) && !c.hidden;
+}
+
 function shown(id) { return [...document.getElementById(id).children].filter(c => !c.hidden).length; }
 
 function paintAll() {
@@ -743,7 +746,7 @@ function paintAll() {
   document.getElementById('n-pending').textContent = reviewing;
   document.getElementById('post-empty').hidden = posting > 0;
   document.getElementById('review-empty').hidden = reviewing > 0;
-  const open = cards.filter(c => c.dataset.state === 'pending' && !c.classList.contains('flagged') && !decided.has(c.dataset.id) && !c.hidden);
+  const open = cards.filter(approvable);
   allBtn.hidden = !db || open.length === 0;
   allBtn.textContent = `Approve all unflagged (${open.length})`;
   // Decisions only Claude can finish: not rows finished here, and not comments waiting for you to post.
@@ -834,21 +837,23 @@ function firstIssue(p) { return (p && p.issues && p.issues.nodes && p.issues.nod
 
 function idOf(v) { return (v && typeof v === 'object' && (v.accountId || v.id)) || null; }
 
+async function readFields(key, fields) {
+  const node = firstIssue(await call('getJiraIssue', {cloudId: DATA.site, issueIdOrKey: key, fields, fieldsByKeys: true}));
+  return node && node.fields;
+}
+
 async function readIssue(key, spec) {
   const fields = ['status', 'assignee'];
   if (spec && spec.fields) for (const k of Object.keys(spec.fields.set)) if (!fields.includes(k)) fields.push(k);
-  const p = await call('getJiraIssue', {cloudId: DATA.site, issueIdOrKey: key, fields, fieldsByKeys: true});
-  const node = firstIssue(p);
-  const f = node && node.fields;
+  const f = await readFields(key, fields);
   if (!f || !f.status || typeof f.status.name !== 'string') throw {code: 'tool_error', message: `Jira did not return the status of ${key}.`};
   return {status: f.status.name, category: (f.status.statusCategory && f.status.statusCategory.key) || '', assignee: idOf(f.assignee), fields: f};
 }
 
 async function readLinks(key) {
-  const p = await call('getJiraIssue', {cloudId: DATA.site, issueIdOrKey: key, fields: ['issuelinks'], fieldsByKeys: true});
-  const node = firstIssue(p);
-  if (!node || !node.fields) throw {code: 'tool_error', message: `Jira did not return the links of ${key}.`};
-  return Array.isArray(node.fields.issuelinks) ? node.fields.issuelinks : [];
+  const f = await readFields(key, ['issuelinks']);
+  if (!f) throw {code: 'tool_error', message: `Jira did not return the links of ${key}.`};
+  return Array.isArray(f.issuelinks) ? f.issuelinks : [];
 }
 
 function jiraTime(s) {
@@ -1033,11 +1038,15 @@ function stop(card, text) {
   showLeave(card, true);
 }
 
+function duplicateNote(t, found) {
+  return `More than one ${t.project} ticket you made has this summary (${found.join(', ')}). Leave it for Claude.`;
+}
+
 async function prepareTicket(card, spec) {
   const t = spec.new_ticket;
   const prior = (decided.get(card.dataset.id) || {}).created_key;
   const found = prior ? [prior] : await findCreated(spec);
-  if (found.length > 1) return {stop: `More than one ${t.project} ticket you made has this summary (${found.join(', ')}). Leave it for Claude.`};
+  if (found.length > 1) return {stop: duplicateNote(t, found)};
   const extras = [t.labels && t.labels.length ? `labels ${t.labels.join(', ')}` : '', t.assignee ? 'assigned as drafted' : '', t.parent ? `parent ${t.parent}` : ''].filter(Boolean);
   const lines = [found.length
     ? `Use ${found[0]}, which you already created with this summary, instead of creating another.`
@@ -1107,7 +1116,7 @@ async function applyTicket(card, spec, plan) {
     notes.push(`used ${key}, created earlier`);
   } else {
     const found = await findCreated(spec);
-    if (found.length > 1) return stop(card, `More than one ${t.project} ticket you made has this summary (${found.join(', ')}). Leave it for Claude.`);
+    if (found.length > 1) return stop(card, duplicateNote(t, found));
     key = found[0] || await createTicket(t);
     notes.push(found[0] ? `used ${key}, created earlier` : `created ${key}`);
     if (!(await save(card, 'applying', {created_key: key}))) return stop(card, `${key} exists in Jira, but this page could not note that. Leave the rest for Claude.`);
@@ -1142,9 +1151,8 @@ async function applyNow(card) {
     if (sp.move && issue.status !== plan.from) throw {code: 'changed', message: `${spec.key} is now ${issue.status}, not ${plan.from}. Try again to check it afresh.`};
     // Saved first: only the owner can write here, so nobody else's click reaches Jira.
     // The values being replaced are kept with it, as an undo copy.
-    const extra = {before: fp.before};
-    if (plan.commentId) extra.comment_id = plan.commentId;
-    if (!(await save(card, 'applying', extra))) return;
+    const claim = plan.commentId ? {comment_id: plan.commentId} : {};
+    if (!(await save(card, 'applying', {before: fp.before, ...claim}))) return;
     busy(card, true);
     const notes = plan.commentId ? ['comment found on the ticket'] : [];
     if (sp.move) {
@@ -1161,10 +1169,9 @@ async function applyNow(card) {
       notes.push(`updated ${spec.key}: ${fp.edits.map(e => e.id).concat(fp.assignee ? ['assignee'] : []).join(', ')}`);
     }
     notes.push(...fp.applied);
-    const done = {result: DATA.base + spec.key + (plan.commentId ? '?focusedCommentId=' + plan.commentId : ''), notes, before: fp.before};
-    if (plan.commentId) done.comment_id = plan.commentId;
     plans.delete(card.dataset.id);
-    await save(card, 'done', done);
+    await save(card, 'done', {result: DATA.base + spec.key + (plan.commentId ? '?focusedCommentId=' + plan.commentId : ''),
+                              notes, before: fp.before, ...claim});
   } catch (err) {
     stop(card, jiraError(err, true));
   } finally {
@@ -1203,9 +1210,7 @@ cards.forEach(card => card.addEventListener('click', ev => {
 
 allBtn.addEventListener('click', async () => {
   allBtn.disabled = true;
-  for (const c of cards) {
-    if (c.dataset.state === 'pending' && !c.classList.contains('flagged') && !decided.has(c.dataset.id)) await save(c, 'approve');
-  }
+  for (const c of cards.filter(approvable)) await save(c, 'approve');
   allBtn.disabled = false;
 });
 
@@ -1296,10 +1301,7 @@ def main() -> None:
     elif args.command == "render":
         out = args.out.expanduser() / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            config = load_settings()
-        except SettingsError as error:
-            sys.exit(f"jira-ticket-flow settings: {error}")
+        config = load_settings()
         render_id = secrets.token_hex(8)
         out.write_text(render(queue, config, render_id), encoding="utf-8")
         print(out)

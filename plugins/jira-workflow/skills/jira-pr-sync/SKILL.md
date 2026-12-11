@@ -47,7 +47,7 @@ When the run shows the config is wrong or incomplete (`unconfigured_repos` in th
 python3 ~/.claude/skills/jira-pr-sync/scripts/gather_prs.py [--since ... | --days N] [REPO ...] > <scratchpad>/jira-pr-sync.json
 ```
 
-The script is read-only and takes about a minute. For every repo under `repos_root` owned by `github_owner` it returns the PRs with an event inside the window:
+The script is read-only and reads the repos in parallel; a run takes seconds. For every repo under `repos_root` owned by `github_owner` it returns the PRs with an event inside the window:
 
 - `events`: each with `event` (`opened`, `merged`, `closed`) and its `at` timestamp.
 - `base` and `head` branches, and the `author`.

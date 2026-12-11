@@ -13,11 +13,12 @@ import json
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR.parent / "jira-ticket-flow" / "scripts"))  # the shared settings loader
-from settings import SettingsError, load as load_settings  # noqa: E402
+from settings import load_or_exit as load_settings  # noqa: E402
 
 PR_FIELDS = "number,title,url,state,isDraft,baseRefName,headRefName,author,createdAt,mergedAt,closedAt,body"
 PR_LIMIT = 200
@@ -56,6 +57,15 @@ def find_repos(config):
 
 def list_prs(slug, *extra):
     return json.loads(run_gh("pr", "list", "-R", slug, "--limit", str(PR_LIMIT), "--json", PR_FIELDS, *extra))
+
+
+def repo_listings(slug, in_scope, since):
+    """A repo's open PRs and, when in scope, those updated since the window start.
+    Open PRs are read from every repo, even when the run is limited to some,
+    so a ticket is never called done while a PR elsewhere is still open."""
+    still_open = list_prs(slug, "--state", "open")
+    recent = list_prs(slug, "--state", "all", "--search", f"updated:>={since}") if in_scope else []
+    return still_open, recent
 
 
 def jira_keys(text, project_keys):
@@ -98,10 +108,7 @@ def events_in_window(pr, since):
 
 def window_start(args, config):
     if args.since:
-        try:
-            return datetime.date.fromisoformat(args.since).isoformat()
-        except ValueError:
-            sys.exit(f"--since must be YYYY-MM-DD, got {args.since!r}")
+        return args.since.isoformat()
     days = config["default_days"] if args.days is None else args.days
     return (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
 
@@ -110,14 +117,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("repos", nargs="*", help="limit to these repo directory names")
     window = parser.add_mutually_exclusive_group()
-    window.add_argument("--since", help="YYYY-MM-DD")
+    window.add_argument("--since", type=datetime.date.fromisoformat, help="YYYY-MM-DD")
     window.add_argument("--days", type=int)
     args = parser.parse_args()
 
-    try:
-        config = load_settings()
-    except SettingsError as error:
-        sys.exit(f"jira-ticket-flow settings: {error}")
+    config = load_settings()
     since = window_start(args, config)
     project_keys = list(config["projects"])
 
@@ -133,14 +137,13 @@ def main():
               for name in args.repos if name.lower() not in known]
     warnings, pull_requests, open_prs_by_key, unconfigured = [], [], {}, {}
 
-    for name, slug in repos:
-        in_scope = not only or name.lower() in only
+    with ThreadPoolExecutor(max_workers=8) as pool:  # each gh call is a network round trip
+        futures = [pool.submit(repo_listings, slug, not only or name.lower() in only, since) for name, slug in repos]
+
+    for (name, slug), future in zip(repos, futures):
         repo_config = config["repos"].get(name)
         try:
-            # Open PRs are read from every repo, even when the run is limited to some,
-            # so a ticket is never called done while a PR elsewhere is still open.
-            still_open = list_prs(slug, "--state", "open")
-            recent = list_prs(slug, "--state", "all", "--search", f"updated:>={since}") if in_scope else []
+            still_open, recent = future.result()
         except RuntimeError as error:
             errors.append({"repo": name, "error": str(error)})
             continue

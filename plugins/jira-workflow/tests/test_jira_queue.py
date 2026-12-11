@@ -198,7 +198,7 @@ class Settings(unittest.TestCase):
 
     def test_page_uses_the_configured_connector(self):
         config = dict(CONFIG, connector="Jira (Work)")
-        data = json.loads(q.page_data({"items": []}, config, "r1"))
+        data = json.loads(q.page_data({"items": []}, config, {}, "r1"))
         self.assertEqual(data["server"], "Jira (Work)")
 
 if __name__ == "__main__":

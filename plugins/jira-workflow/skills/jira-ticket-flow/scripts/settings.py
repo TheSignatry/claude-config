@@ -8,6 +8,7 @@ so a bad file never turns into a page that silently does nothing.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 SETTINGS = Path.home() / ".claude" / "state" / "jira-ticket-flow" / "settings.json"
@@ -66,3 +67,11 @@ def load(path: Path = SETTINGS) -> dict:
     except (OSError, json.JSONDecodeError) as err:
         raise SettingsError(f"could not read {path}: {err}") from None
     return check(raw)
+
+
+def load_or_exit() -> dict:
+    """load() for a command-line script: a problem ends the script with its message."""
+    try:
+        return load()
+    except SettingsError as error:
+        sys.exit(f"jira-ticket-flow settings: {error}")
