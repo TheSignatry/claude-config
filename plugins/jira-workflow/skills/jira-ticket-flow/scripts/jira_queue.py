@@ -35,12 +35,34 @@ cannot write to Jira: Claude saves the id after every publish.
 the ones that still fit the queue. It never approves edited wording or acts on Jira:
 it reports those for Claude to check and carry out.
 
+Before it writes, the page re-reads the ticket. The forward-only and someone-else's-ticket
+rules are checked by status and assignee as of the click, and a description Jira returns
+as HTML (images, mentions, panels) stops the row for Claude. For a new ticket it first
+searches for one the viewer already created with the same summary, so a retry never makes
+a duplicate, then creates each missing link and checks it reads back as drafted. On Mark
+posted it finds the viewer's own comment on the ticket: made after the draft, sharing at
+least 80% of its words, and not already recorded for another row. A pending row with a
+comment is acted on only after Approve on the page has moved it to "Waiting for you to
+post" and the viewer clicks Mark posted there.
+
+Remaking the queue page, if its artifact is gone: publish the rendered page as a new
+artifact titled "Jira update queue", save its slug and url to artifact.json in the state
+folder, then declare_capabilities with the whole declaration (read_declaration first, and
+never send the mcp part alone, or the db rules go), with the settings' connector as server:
+  {"db": {"rules": [{"path": "decisions", "read": "owner", "write": "owner"},
+                    {"path": "meta", "read": "owner", "write": "owner"}]},
+   "mcp": {"servers": [{"server": "Atlassian MCP", "tools": ["atlassianUserInfo",
+     "getJiraIssue", "listJiraIssueComments", "transitionJiraIssue", "editJiraIssue",
+     "createJiraIssue", "searchJiraIssuesUsingJql", "executeWrite"]}]}}
+The page calls executeWrite only with createJiraIssueLink. Without the declaration the
+page hides its buttons, and approvals happen in chat only. Then save the render id.
+
 An item:
   {"ticket": "PROJ-123", "title": "Freshness check", "repo": "example-api",
    "source": "ticket-flow" | "pr-sync", "moment": "start", "status_from": "To Do",
    "status_to": "In Progress", "comment": "text", "new_ticket": {...},
    "fields": {"labels": ["api"]}, "base": {"description": "live text when drafted"},
-   "flags": ["..."], "plan": "vault-relative path"}
+   "flags": ["..."], "plan": "the plan note the row belongs to"}
 "base" holds each edited field's live value when Claude drafted the row (labels need
 none: the page only adds labels). The page applies an edit only while the live value
 still equals its base, skips one that already equals the approved value, and leaves

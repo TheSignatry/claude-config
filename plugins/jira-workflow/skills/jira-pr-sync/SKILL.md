@@ -1,10 +1,14 @@
 ---
 name: jira-pr-sync
-description: "Bring Jira tickets up to date with recent GitHub pull requests. Finds PRs opened, merged, or closed in the user's repos under the configured repos folder (default: last 14 days), matches each to its Jira ticket by key in the PR title or branch (PROJ-123, proj124-short-slug), and proposes a short comment per new PR event plus a forward status move (for example In Progress, Review, Done). Shows one preview table and writes nothing to Jira until the user approves. The user posts the approved comments by hand; Claude makes the status moves after they say the comments are posted. Safe to re-run: events already noted on a ticket are skipped. Use when the user asks to update, sync, or catch up Jira with their PRs, says their tickets are stale or behind, asks which tickets need a status change after a merge or release, or wants PR links posted to tickets, even if they don't say 'sync'."
+description: "Bring Jira tickets up to date with recent GitHub pull requests. Finds PRs opened, merged, or closed in the user's repos (default: last 14 days), matches each to its ticket by the key in the PR title or branch, and drafts a short comment per new PR event plus a forward status move, queued for approval like every Jira update; the user posts comments by hand. Safe to re-run: events already noted on a ticket are skipped. Use when the user asks to update, sync, or catch up Jira with their PRs, says their tickets are stale or behind, asks which tickets need a status change after a merge or release, or wants PR links posted to tickets, even if they don't say 'sync'."
 argument-hint: "[--since YYYY-MM-DD | --days N] [--all] [--dry-run] [REPO ...]"
 ---
 
 # /jira-pr-sync
+
+Skill folder: ${CLAUDE_SKILL_DIR}
+
+Paths here are relative to the skill folder. The shared queue script and its steps are in `../jira-ticket-flow`.
 
 Make each Jira ticket say what its pull requests have done: a comment for every PR that opened, merged, or closed, and a status that matches. Tickets are what the rest of the team reads, so a merged PR on a ticket still marked In Progress costs someone a question.
 
@@ -44,7 +48,7 @@ When the run shows the config is wrong or incomplete (`unconfigured_repos` in th
 ## Step 1: Gather PRs
 
 ```bash
-python3 ~/.claude/skills/jira-pr-sync/scripts/gather_prs.py [--since ... | --days N] [REPO ...] > <scratchpad>/jira-pr-sync.json
+python3 scripts/gather_prs.py [--since ... | --days N] [REPO ...] > {scratchpad}/jira-pr-sync.json
 ```
 
 The script is read-only and reads the repos in parallel; a run takes seconds. For every repo under `repos_root` owned by `github_owner` it returns the PRs with an event inside the window:
@@ -103,7 +107,7 @@ List the ticket's comments with `listJiraIssueComments`, paging until `isLast`. 
 
 Skip recorded events. That's what makes re-runs safe.
 
-A ticket whose pr-sync row is `approved` in the queue (`jira_queue.py list --state approved`) is waiting for the user to post its comment. Give it no new row this run: list it under "Waiting for you to post" in the preview. Its newer events are picked up on the first run after that comment is posted.
+A ticket whose pr-sync row is `approved` in the queue (`../jira-ticket-flow/scripts/jira_queue.py list --state approved`) is waiting for the user to post its comment. Give it no new row this run: list it under "Waiting for you to post" in the preview. Its newer events are picked up on the first run after that comment is posted.
 
 Fold the ticket's remaining events into one comment, one line each, ordered by `at`:
 
@@ -125,9 +129,7 @@ Show one numbered table:
 | # | Ticket | Now | Proposed | New PR events | Note |
 |---|---|---|---|---|---|
 | 1 | PROJ-120 Conflicting totals | In Progress | Review | example-api#20 merged into dev | |
-| 2 | PROJ-121 Report heading shows the record ID | Review | comment only | example-web#28 opened | |
-| 3 | PROJ-122 Write limits | To Do | Review | none (already in comments) | flagged: assigned to someone else |
-| 4 | PROJ-100 Data pipeline | Blocked | comment only | example-pipeline#29 merged into dev (no key) | flagged: default ticket |
+| 2 | PROJ-100 Data pipeline | Blocked | comment only | example-pipeline#29 merged into dev (no key) | flagged: default ticket |
 
 Below it:
 
@@ -137,10 +139,10 @@ Below it:
 - **Config gaps**: from `unconfigured_repos`, with the JSON to add.
 - The full text of each proposed comment, under its row number.
 
-With `--dry-run`, stop here. Otherwise queue every row in the shared Jira update queue, so the queue page shows it next to the other pending updates. Follow "Queue, preview, approve, post" steps 0 to 2 in `~/.claude/skills/jira-ticket-flow/SKILL.md` (step 0 first applies any decisions already made on the queue page), with `source: "pr-sync"`, `moment: "pr"`, and the row's flags. Renumber the table's `#` column with the queue numbers it prints, and give the queue page's url. Then ask once: approve all unflagged rows, a list of row numbers, or none, here or on the queue page. The user may edit a row's wording or status in their reply; apply what they say.
+With `--dry-run`, stop here. Otherwise queue every row in the shared Jira update queue, so the queue page shows it next to the other pending updates. Read `../jira-ticket-flow/references/queue.md` and follow its steps 0 to 2 (step 0 first applies any decisions already made on the queue page), with `source: "pr-sync"`, `moment: "pr"`, and the row's flags. Renumber the table's `#` column with the queue numbers it prints, and give the queue page's url. Then ask once: approve all unflagged rows, a list of row numbers, or none, here or on the queue page. The user may edit a row's wording or status in their reply; apply what they say.
 
 ## Step 5: Hand over the comments, then apply
 
-Follow "Queue, preview, approve, post" step 0 (for decisions made on the page, including transitions the page already made) and steps 4 to 6 in `~/.claude/skills/jira-ticket-flow/SKILL.md`. Each approved row's comment goes to `approved` and is shown for the user to paste into Jira; nothing is posted through the MCP. When the user says a row is posted, confirm the comment is on the ticket, then make the transition with a `transitionId` looked up again at that point, not the one from Step 3. A row with only a status move goes straight to the transition. If a call fails, retry once with corrected input, then record the failure and move on.
+Follow `queue.md` step 0 (for decisions made on the page, including transitions the page already made) and steps 4 to 6. The `transitionId` is looked up again when the transition is made, not reused from Step 3. If a call fails after one corrected retry, record the failure and move on.
 
 Report in a short table: ticket, what was done (comment handed over or confirmed, status from → to), and any failure with its error. End with one line on what was skipped (out of scope, already recorded, waiting for you to post, unlinked, flagged) and any config fix worth making.

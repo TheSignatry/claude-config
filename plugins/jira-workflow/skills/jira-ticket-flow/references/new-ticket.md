@@ -1,0 +1,18 @@
+# A new ticket in the queue
+
+Read this before queuing a row with a `new_ticket`: a `split`, or a ticket drafted because no ticket fits the work.
+
+Give the row `ticket: "NEW-{n}"` and write `new_ticket` in the shape the queue page can create:
+
+```json
+{"project": "PROJ", "type": "Task", "summary": "...", "description": "...", "labels": ["web"],
+ "assignee": {"accountId": "..."}, "parent": "PROJ-1",
+ "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-140", "wording": "blocks"}]}
+```
+
+- `NEW` in a link is the ticket being created. Exactly one end of each link is `NEW`; the other is a ticket that exists.
+- `type` is the link type's name, from `listJiraIssueLinkTypes` (find it with `discover`, run it through `executeRead`). "implements" is `Polaris work item link`.
+- The inward ticket is the one the wording starts from ("NEW blocks PROJ-140").
+- A link to another `NEW-n` ticket waits for Claude until that ticket exists.
+- The row has no comment, status move, or field edits, or the page leaves it to Claude. A comment naming the new key is its own row, drafted once the ticket exists.
+- The description is a new ticket description: review it for its readers and end it with the disclosure line.
