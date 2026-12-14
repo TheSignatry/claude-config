@@ -71,13 +71,14 @@ An item:
 "base" holds each edited field's live value when Claude drafted the row (labels need
 none: the page only adds labels). The page applies an edit only while the live value
 still equals its base, skips one that already equals the approved value, and leaves
-the row to Claude otherwise. A new ticket the page can create looks like:
+the row to Claude otherwise. A new ticket is drafted in this shape:
   {"project": "PROJ", "type": "Task", "summary": "...", "description": "...",
    "labels": ["web"], "assignee": {"accountId": "..."}, "parent": "PROJ-1",
    "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-140", "wording": "blocks"}]}
 where "NEW" is the ticket being created, "type" is the link type's name, and the
-inward ticket is the one the wording starts from ("NEW blocks PROJ-140"). A new ticket
-with links goes to Claude whole, so the ticket and its links are made together.
+inward ticket is the one the wording starts from ("NEW blocks PROJ-140"). The page
+creates a new ticket itself only when "links" is empty; one with links goes to Claude
+whole, so the ticket and its links are made together.
 A pending item with the same ticket, source, and moment is replaced in place and
 keeps its number, so re-running a preview never duplicates rows. An approved item
 with that key is left as it is, so a comment waiting to be posted is never drafted twice.
@@ -119,6 +120,8 @@ PICKUP_REMINDER = ("Reminder: pick up the queue page's decisions first (jira-tic
 ALREADY = {"approve": "approved", "reject": "rejected", "posted": "posted", "done": "posted"}  # skip these quietly
 ALLOWED_FROM = {"approve": ("pending", "approved"), "reject": ("pending", "approved"), "posted": ("approved",),
                 "applying": ("pending", "approved"), "done": ("pending", "approved")}  # page action: item states it fits
+# A "done" on a row still in the queue is recorded from any state, before these are checked
+# (the page has already changed Jira); its entry above marks it as a known action.
 
 
 class QueueError(Exception):

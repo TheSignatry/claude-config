@@ -2,7 +2,7 @@
 
 Read this before queuing a row with a `new_ticket`: a `split`, or a ticket drafted because no ticket fits the work.
 
-Give the row `ticket: "NEW-{n}"` and write `new_ticket` in the shape the queue page can create:
+Give the row `ticket: "NEW-{n}"` and write `new_ticket` in this shape:
 
 ```json
 {"project": "PROJ", "type": "Task", "summary": "...", "description": "...", "labels": ["web"],
