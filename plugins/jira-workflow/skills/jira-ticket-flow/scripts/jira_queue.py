@@ -225,11 +225,25 @@ def new_wording(item: dict, comment: str | None) -> bool:
     return comment is not None and comment.strip() != (item.get("comment") or "").strip()
 
 
+def done_notes(item: dict, decision: dict) -> list[str]:
+    """What to check on a row the page applied in Jira after Claude closed or redrafted it.
+    Read before the row is recorded as posted."""
+    found = []
+    if item["state"] == "failed":
+        found.append(f"Claude had marked this row failed ({item['result']}), then the page applied it in Jira")
+    elif item["state"] == "rejected":
+        found.append("this row was rejected, but the page applied it in Jira; undo it there if that wasn't meant")
+    if decision.get("item_updated") != draft_stamp(item):
+        found.append("the draft changed after the page applied it in Jira; check the row")
+    return found
+
+
 def apply_decisions(queue: dict, decisions: list) -> dict:
     """Apply page decisions that still fit the queue. Edited wording, rows with no
     comment, and "posted" claims are only reported: Claude checks and carries them out.
     "done" means the page verified and applied the row in Jira itself: it is recorded
-    as posted. "applying" means the page started and did not finish: reported only."""
+    as posted, even when Claude rejected, failed, or redrafted the row meanwhile, with a
+    note saying which. "applying" means the page started and did not finish: reported only."""
     report = {"applied": [], "edited": [], "ready": [], "claimed_posted": [], "done": [],
               "interrupted": [], "stale": []}
     items = {i["id"]: i for i in queue["items"]}
@@ -247,12 +261,10 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
         item = items.get(n)
         if item is not None and item["state"] == ALREADY.get(action) and not (action == "approve" and new_wording(item, comment)):
             continue  # already true, recorded by Claude or an earlier pickup
-        if action == "done" and item is not None and item["state"] in OPEN_STATES \
-                and decision.get("item_updated") != draft_stamp(item):
-            # The page changed Jira, then the draft was replaced: record what Jira now holds.
+        if action == "done" and item is not None:
+            # The page changed Jira: record what Jira now holds, whatever happened to the row meanwhile.
+            report["done"].append({"id": n, "result": result, "notes": notes + done_notes(item, decision)})
             item.update(state="posted", result=result, updated=now())
-            report["done"].append({"id": n, "result": result, "notes": notes + [
-                "the draft changed after the page applied it in Jira; check the row"]})
             continue
         reason = stale_reason(item, decision)
         if reason:
@@ -266,9 +278,6 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
             report["claimed_posted"].append(n)
         elif action == "applying":
             report["interrupted"].append(n)
-        elif action == "done":
-            item.update(state="posted", result=result, updated=now())
-            report["done"].append({"id": n, "result": result, "notes": notes})
         elif new_wording(item, comment):
             report["edited"].append({"id": n, "comment": comment.strip()})
         elif not item.get("comment"):

@@ -123,6 +123,37 @@ class ApplyDecisions(unittest.TestCase):
                                      "result": "https://example/2", "notes": ["n"]}])
         self.assertEqual(report["done"], [{"id": 2, "result": "https://example/2", "notes": ["n"]}])
 
+    def test_done_on_a_failed_row_is_recorded_and_keeps_the_failure(self):
+        queue = copy.deepcopy(QUEUE)
+        row = queue["items"][1]
+        row.update(state="failed", result="transition refused")
+        report = q.apply_decisions(queue, [{"id": 2, "action": "done", "item_updated": row["updated"],
+                                            "result": "https://example/PROJ-2", "notes": []}])
+        self.assertEqual(row["state"], "posted")
+        self.assertEqual(len(report["done"][0]["notes"]), 1)
+        self.assertIn("transition refused", report["done"][0]["notes"][0])
+
+    def test_done_on_a_rejected_row_says_to_undo_it_if_unmeant(self):
+        queue = copy.deepcopy(QUEUE)
+        report = q.apply_decisions(queue, [{"id": 1, "action": "done", "item_updated": QUEUE["items"][0]["updated"],
+                                            "result": "https://example/PROJ-1", "notes": []}])
+        self.assertEqual(queue["items"][0]["state"], "posted")
+        self.assertEqual(len(report["done"][0]["notes"]), 1)
+        self.assertIn("rejected", report["done"][0]["notes"][0])
+
+    def test_done_on_a_rejected_row_with_a_new_draft_notes_both(self):
+        queue = copy.deepcopy(QUEUE)
+        report = q.apply_decisions(queue, [{"id": 1, "action": "done", "item_updated": "older",
+                                            "result": "https://example/PROJ-1", "notes": ["n"]}])
+        notes = report["done"][0]["notes"]
+        self.assertEqual(notes[0], "n")
+        self.assertIn("rejected", notes[1])
+        self.assertTrue(notes[2].startswith("the draft changed"))
+
+    def test_done_on_a_pruned_row_is_stale(self):
+        _, report = self.run_apply([{"id": 42, "action": "done", "item_updated": "x", "result": "r", "notes": []}])
+        self.assertEqual(report["stale"], [{"id": 42, "reason": "no such item in the queue"}])
+
     def test_done_on_a_posted_row_is_skipped(self):
         _, report = self.run_apply([{"id": 3, "action": "done", "item_updated": "x", "result": "r", "notes": []}])
         self.assertEqual(report["done"], [])
