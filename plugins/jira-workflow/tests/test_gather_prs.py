@@ -98,7 +98,8 @@ class Main(unittest.TestCase):
             if args[:2] == ("pr", "view"):
                 return "".join(f"{c}\n" for c in commits)
             state = args[args.index("--state") + 1]
-            return json.dumps(listings.get(state, []))
+            fields = args[args.index("--json") + 1].split(",")  # gh returns only the fields asked for
+            return json.dumps([{k: p[k] for k in fields if k in p} for p in listings.get(state, [])])
 
         out = io.StringIO()
         with mock.patch.object(g, "load_settings", return_value=CONFIG), \
@@ -131,18 +132,6 @@ class Main(unittest.TestCase):
             "slug": "example-org/example-api", "configured": True, "dev_branch": "dev",
             "release_branch": "main", "default_ticket": None}})
         self.assertNotIn("dev_branch", result["pull_requests"][0])
-
-    def test_open_prs_are_listed_without_their_bodies(self):
-        calls = []
-
-        def spy(*args):
-            calls.append(args)
-            return "[]"
-        with mock.patch.object(g, "run_gh", side_effect=spy):
-            g.repo_listings("example-org/example-api", True, "2026-12-01")
-        open_fields = calls[0][calls[0].index("--json") + 1]
-        self.assertNotIn("body", open_fields)
-        self.assertIn("body", calls[1][calls[1].index("--json") + 1])
 
     def test_open_prs_are_indexed_by_key(self):
         result = self.run_main({"open": [pr()]})
