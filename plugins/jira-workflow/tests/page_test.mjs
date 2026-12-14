@@ -1,12 +1,12 @@
 // Drives the queue page script with a minimal DOM stand-in and a fake artifact db.
 // Run from the repo root:
-//   python3 -c "import sys; sys.path.insert(0, 'plugins/jira-workflow/skills/jira-ticket-flow/scripts'); import jira_queue as q; open('/tmp/page_script.js', 'w').write(q.PAGE_SCRIPT)"
-//   node plugins/jira-workflow/tests/page_test.mjs /tmp/page_script.js
+//   node plugins/jira-workflow/tests/page_test.mjs
 // All data here is synthetic.
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 
-const script = fs.readFileSync(process.argv[2], 'utf8');
+const SCRIPT_PATH = process.argv[2] || new URL('../skills/jira-ticket-flow/assets/queue_page.js', import.meta.url);
+const script = fs.readFileSync(SCRIPT_PATH, 'utf8');
 
 class El {
   constructor(tag = 'div', attrs = {}) {

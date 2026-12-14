@@ -1,0 +1,65 @@
+/* VOICE: a clinical work list in The Signatry's colours; every draft shown verbatim, nothing summarized away.
+   IDEA: a change review board, each request numbered for sign-off, under The Signatry wordmark.
+   PICTURE: the queue itself, large hanging Lora numbers down the left edge.
+   COLOUR and TYPE: brand-core palette: white or Midnight ground, Ice fills, Legacy (Glacier at night) for actions
+   and numbers, Dusk only on the to-post count, Jubilee for flags; Lora Regular headlines, Mulish text.
+   LAYOUT: logo and modest title, counts strip, cards in one column, closed log as a table. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#17242a);--ink:light-dark(#17242a,#def2f1);--mute:light-dark(#455055,#a2a7aa);--plane:light-dark(#def2f1,#455055);--line:light-dark(#d1d3d4,#747c7f);--field:#747c7f;--go:light-dark(#2b7a78,#3aafa9);--on-go:light-dark(#ffffff,#17242a);--accent:light-dark(#2b7a78,#3aafa9);--hot:#d77900;--warn:light-dark(#8a1e41,#fe929d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Mulish,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+.brand{margin:0 0 28px}
+.logo{display:block;height:44px;width:auto}
+.logo-dark{display:none}
+:root[data-theme=dark] .logo-light{display:none}:root[data-theme=dark] .logo-dark{display:block}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .logo-light{display:none}:root:not([data-theme=light]) .logo-dark{display:block}}
+h1,h2,h3{font-family:Lora,Georgia,serif;font-weight:400}
+h1{font-size:clamp(32px,5vw,44px);line-height:1.1;margin:0 0 8px;text-wrap:balance}
+h2{font-size:24px;line-height:1.2;margin:44px 0 12px}
+.sub{color:var(--mute);margin:0 0 24px;max-width:80ch}
+.nw{white-space:nowrap}
+.counts{display:flex;flex-wrap:wrap;gap:0;background:var(--plane)}
+.counts div{padding:14px 20px;flex:1 1 140px}
+.counts b{display:block;font-size:32px;font-weight:700;line-height:1.1}
+.counts .hot{background:var(--hot);color:#17242a}
+.item{display:grid;grid-template-columns:72px minmax(0,1fr);gap:16px;padding:22px 0;border-top:1px solid var(--line)}
+.num{font:400 40px/1 Lora,Georgia,serif;text-align:right;font-variant-numeric:lining-nums;color:var(--accent)}
+.item h3{font-size:21px;line-height:1.3;margin:0}
+.meta{color:var(--mute);font-size:14px;margin:4px 0 10px}
+.move{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
+.move span,.move b{background:var(--plane);padding:4px 10px;white-space:nowrap}
+.move b{font-weight:700}
+.move .arrow{background:none;padding:0}
+.comment{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--plane);padding:14px 16px;margin:8px 0;max-width:80ch}
+.fields{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:8px 0}
+.fields dt{color:var(--mute)}.fields dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.flags{margin:8px 0;padding-left:20px;color:var(--warn)}
+.flagged .num{color:var(--warn)}
+.empty{padding:24px;background:var(--plane)}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute)}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+button{font:600 15px/1 Mulish,system-ui,sans-serif;min-height:44px;padding:0 18px;border:1px solid var(--ink);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer}
+button.go{background:var(--go);border-color:var(--go);color:var(--on-go)}
+button:disabled{opacity:.5;cursor:wait}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.editor label{display:block;font-weight:600;margin-top:12px}
+.editor textarea{display:block;width:100%;max-width:80ch;margin-top:6px;font:16px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;padding:12px;background:var(--bg);color:var(--ink);border:1px solid var(--field);border-radius:4px}
+.hint{color:var(--mute);font-size:14px;max-width:80ch;margin:6px 0 0}
+.decided{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:10px;padding:8px 8px 8px 14px;background:var(--plane);max-width:80ch}
+.decided span{flex:1 1 240px}
+.decided.stale{color:var(--warn);background:var(--bg);border:1px solid var(--warn)}
+.decided pre.edited{flex:1 1 100%;margin:0 8px 0 0;background:var(--bg)}
+.item.done .num{color:var(--mute)}
+.err{color:var(--warn);margin:8px 0 0;max-width:80ch}
+.confirm{margin-top:12px;padding:12px 16px;border:2px solid var(--accent);border-radius:4px;max-width:80ch}
+.confirm p{margin:0;font-weight:700}.confirm ul{margin:6px 0 0;padding-left:20px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:16px 0 0}
+.bar p{margin:0;color:var(--mute);flex:1 1 280px}
+@media(max-width:600px){.item{grid-template-columns:44px minmax(0,1fr);gap:10px}.num{font-size:28px}.logo{height:36px}}
