@@ -1,5 +1,6 @@
-// Drives the queue page script with a minimal DOM stand-in and a fake artifact db.
-// Run from the repo root:
+// Drives the queue page script with a minimal DOM stand-in, a fake artifact db, and a fake
+// Atlassian connector that answers reads from canned tickets and records every write.
+// tests/test_page.py runs it; by hand, from the repo root:
 //   node plugins/jira-workflow/tests/page_test.mjs
 // All data here is synthetic.
 import fs from 'node:fs';
@@ -36,6 +37,10 @@ class El {
     c.parentElement = this;
     return c;
   }
+  replaceChildren(...kids) {
+    this.children = [];
+    kids.forEach(k => this.appendChild(k));
+  }
   get firstChild() { return this.children[0] || null; }
   remove() {
     if (!this.parentElement) return;
@@ -53,12 +58,41 @@ class El {
   click() { (this._listeners.click || []).forEach(fn => fn({})); }
 }
 
-function setup({items, closedBase = 0, records = {}, renderId = 'r1', meta = null, fromCache = false}) {
+const ME = 'acc-me';
+
+// A fake connector. tickets: key -> {status, category, assignee, labels, description, comments};
+// search: nodes for searchJiraIssuesUsingJql. Every write is recorded in writes.
+function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP']} = {}) {
+  const writes = [];
+  const reads = {
+    atlassianUserInfo: () => ({accountId: ME}),
+    getJiraIssue: ({issueIdOrKey}) => {
+      const t = tickets[issueIdOrKey];
+      return {fields: {status: {name: t.status, statusCategory: {key: t.category || 'indeterminate'}},
+                       assignee: t.assignee ? {accountId: t.assignee} : null,
+                       labels: t.labels || [], description: t.description ?? '', issuelinks: t.links || []}};
+    },
+    listJiraIssueComments: ({issueIdOrKey}) => ({comments: tickets[issueIdOrKey].comments || [], isLast: true}),
+    searchJiraIssuesUsingJql: () => ({issues: {nodes: search}}),
+  };
+  return {
+    writes,
+    listTools: async () => ({servers: servers.map(server => ({server}))}),
+    callTool: async (server, tool, input) => {
+      if (reads[tool]) return {payload: reads[tool](input)};
+      writes.push({tool, input});
+      if (tool === 'createJiraIssue') return {payload: {key: 'PROJ-500'}};
+      return {payload: {}};
+    },
+  };
+}
+
+function setup({items, closedBase = 0, records = {}, renderId = 'r1', meta = null, fromCache = false, auto = {}, jira = null}) {
   const ids = {};
   for (const id of ['to-post', 'review', 'dbnote', 'approve-all', 'n-post', 'n-pending', 'post-empty', 'review-empty', 'n-closed', 'log', 'log-empty', 'page-data']) ids[id] = new El();
   ids['n-closed'].dataset.base = String(closedBase);
   ids['log'].appendChild(ids['log-empty']);
-  ids['page-data'].textContent = JSON.stringify({render_id: renderId, site: 's', base: 'https://x/browse/', server: 'Atlassian MCP', auto: {}, claimed_comments: []});
+  ids['page-data'].textContent = JSON.stringify({render_id: renderId, site: 's', base: 'https://x/browse/', server: 'Atlassian MCP', auto, claimed_comments: []});
   const cards = items.map(it => {
     const c = new El('article');
     Object.assign(c.dataset, {id: String(it.id), updated: 'u' + it.id, state: it.state, comment: it.comment ? '1' : '', ticket: it.ticket, change: it.change});
@@ -85,18 +119,30 @@ function setup({items, closedBase = 0, records = {}, renderId = 'r1', meta = nul
     querySelectorAll: () => cards,
     createElement: tag => new El(tag),
   };
-  globalThis.window = {claude: {use: async name => (name === 'db' ? db : null)}};
+  globalThis.window = {claude: {use: async name => (name === 'db' ? db : name === 'mcp' ? jira : null)}};
   globalThis.claude = globalThis.window.claude;
   globalThis.setTimeout = () => 0;
   globalThis.clearTimeout = () => {};
-  return {ids, cards, store, emit, db, metaDoc};
+  return {ids, cards, store, emit, db, metaDoc, jira};
 }
+
+async function settle() { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); }
 
 async function run(state) {
   new Function(script)();
-  await new Promise(r => setImmediate(r));
+  await settle();
   return state;
 }
+
+// Clicks a card's button by its data-act, as the page's click handler sees it.
+async function act(card, name) {
+  const target = {closest: () => ({dataset: {act: name}})};
+  (card._listeners.click || []).forEach(fn => fn({target}));
+  await settle();
+}
+
+const confirmLines = card => card.querySelector('.confirm ul').children.map(li => li.textContent);
+const errorText = card => card.querySelector('.err').textContent;
 
 const items = [
   {id: 1, state: 'pending', ticket: 'PROJ-1', change: 'To Do -> In Progress', comment: false},
@@ -202,6 +248,118 @@ const check = (name, fn) => { fn(); passed++; console.log('ok', name); };
   const cached = await run(setup({items, renderId: mine, meta: {id: '20261211T180000000000-bbbb2222'}, fromCache: true}));
   await new Promise(r => setImmediate(r));
   check('never claims from a cached read', () => assert.equal(cached.metaDoc.value.id, '20261211T180000000000-bbbb2222'));
+}
+
+// 7. Jira writes from the page. Specs are shaped as jira_queue.auto_spec returns them.
+const FLOW = ['To Do', 'In Progress', 'Review', 'Done'];
+const CREATED = '2026-12-11T10:00:00-05:00';
+const spec = over => ({key: 'PROJ-1', flow: FLOW, status_from: 'To Do', status_to: 'In Progress', comment: '',
+                       fields: null, new_ticket: null, created: CREATED, ...over});
+const one = [{id: 1, state: 'pending', ticket: 'PROJ-1', change: 'x', comment: false}];
+
+async function page({auto, tickets, search, meta = null, renderId = '20261211T193000000000-aaaa1111', cardItems = one}) {
+  return run(setup({items: cardItems, auto: {1: auto}, jira: fakeJira({tickets, search}), meta, renderId}));
+}
+
+{
+  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do'}}});
+  await act(t.cards[0], 'prepare');
+  check('a forward move on your own ticket is offered', () => {
+    assert.deepEqual(confirmLines(t.cards[0]), ['Move PROJ-1 in Jira from To Do to In Progress, under your account.']);
+    assert.equal(t.jira.writes.length, 0);
+  });
+  await act(t.cards[0], 'apply-now');
+  check('Apply now makes the move and records done', () => {
+    assert.deepEqual(t.jira.writes.map(w => w.tool), ['transitionJiraIssue']);
+    assert.equal(t.jira.writes[0].input.targetStatus.name, 'In Progress');
+    assert.equal(t.store[1].action, 'done');
+  });
+}
+
+{
+  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'Review'}}});
+  await act(t.cards[0], 'prepare');
+  check('a backward move is refused', () => {
+    assert.match(errorText(t.cards[0]), /Review to In Progress isn't a forward move/);
+    assert.deepEqual(confirmLines(t.cards[0]), []);
+    assert.equal(t.jira.writes.length, 0);
+  });
+}
+
+{
+  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do', assignee: 'acc-other'}}});
+  await act(t.cards[0], 'prepare');
+  check("someone else's ticket doesn't move", () => {
+    assert.match(errorText(t.cards[0]), /assigned to someone else/);
+    assert.equal(t.jira.writes.length, 0);
+  });
+}
+
+{
+  const fields = {set: {description: 'New text for the ticket'}, base: {description: 'Old text'}};
+  const t = await page({auto: spec({status_to: null, fields}), tickets: {'PROJ-1': {status: 'To Do', description: 'Someone changed this'}}});
+  await act(t.cards[0], 'prepare');
+  check('a field changed in Jira since the draft is left for Claude', () => {
+    assert.match(errorText(t.cards[0]), /description changed in Jira since the draft/);
+    assert.equal(t.jira.writes.length, 0);
+  });
+}
+
+{
+  const fields = {set: {labels: ['api']}, base: {}};
+  const t = await page({auto: spec({status_to: null, fields}), tickets: {'PROJ-1': {status: 'To Do', labels: ['web']}}});
+  await act(t.cards[0], 'prepare');
+  await act(t.cards[0], 'apply-now');
+  check('labels are added to the current ones, never replaced', () => {
+    assert.equal(t.jira.writes.length, 1);
+    assert.equal(t.jira.writes[0].tool, 'editJiraIssue');
+    assert.deepEqual(t.jira.writes[0].input.fields, [{id: 'labels', value: ['web', 'api']}]);
+  });
+}
+
+{
+  const posted = [{id: 3, state: 'approved', ticket: 'PROJ-1', change: 'comment', comment: true}];
+  const auto = spec({comment: 'Work started in example-api on branch proj1-totals.'});
+  const t = await run(setup({items: posted, auto: {3: auto}, jira: fakeJira({tickets: {'PROJ-1': {status: 'To Do', comments: [
+    {id: '77', created: '2026-12-11T12:00:00.000-0500', author: {accountId: 'acc-other'}, body: 'Work started in example-api on branch proj1-totals.'},
+  ]}}}), renderId: '20261211T193000000000-aaaa1111'}));
+  await act(t.cards[0], 'prepare');
+  check("a comment that isn't yours isn't taken as posted", () => {
+    assert.match(errorText(t.cards[0]), /Your comment was not found on PROJ-1/);
+    assert.equal(t.jira.writes.length, 0);
+  });
+}
+
+{
+  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd'};
+  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}),
+                        tickets: {}, search: [{key: 'PROJ-7', fields: {summary: 'Retry uploads'}}, {key: 'PROJ-8', fields: {summary: 'Retry uploads'}}]});
+  await act(t.cards[0], 'prepare');
+  check('two of your tickets with the same summary stop the row', () => {
+    assert.match(errorText(t.cards[0]), /More than one PROJ ticket you made has this summary \(PROJ-7, PROJ-8\)/);
+    assert.equal(t.jira.writes.length, 0);
+  });
+}
+
+{
+  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do'}}, meta: {id: '20261212T000000000000-cccc3333'}});
+  await act(t.cards[0], 'prepare');
+  check('a newer render stops the page before it reads Jira', () => {
+    assert.match(errorText(t.cards[0]), /older than the latest version/);
+    assert.equal(t.jira.writes.length, 0);
+  });
+}
+
+{
+  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do'}}});
+  await act(t.cards[0], 'prepare');
+  t.metaDoc.value = {id: '20261212T000000000000-cccc3333'};  // Claude published a newer page meanwhile
+  await act(t.cards[0], 'apply-now');
+  check('a render published after Prepare stops Apply now', () => {
+    assert.match(errorText(t.cards[0]), /older than the latest version/);
+    assert.equal(t.jira.writes.length, 0);
+    assert.equal(t.store[1], undefined);
+  });
 }
 
 console.log(`${passed} page checks passed`);
