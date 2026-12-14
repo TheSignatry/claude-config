@@ -1,4 +1,4 @@
-# jira-workflow (work in progress)
+# jira-workflow
 
 Two Claude Code skills that keep Jira tickets in step with the work on them. Claude drafts the updates and queues them on a private review page. A person approves each one and posts the comments by hand. Approved status moves, field edits, and new tickets are made after that.
 
@@ -6,7 +6,7 @@ Two Claude Code skills that keep Jira tickets in step with the work on them. Cla
 - `skills/jira-pr-sync`: drafts a comment and a forward status move for each pull request that opened, merged, or closed.
 - `rules/jira-rules.md`: the always-on rules these skills assume, given to Claude at each session start by `hooks/session_start.py`.
 
-This folder is the starting point for packaging the skills as one plugin; it is not installable yet. It sits outside `skills/`, so the org-skill budget and packaging scripts don't read it. `lint_skills.py` and `final_qa.py` run the IT15 scan and the test-fixture name check over it, and `final_qa.py` runs `tests/`.
+It sits outside `skills/`, so the org-skill budget and packaging scripts don't read it. `lint_skills.py` and `final_qa.py` run the IT15 scan and the test-fixture name check over it, and `final_qa.py` runs `tests/`.
 
 ## First run and configuration
 
@@ -17,3 +17,27 @@ Each person's settings live in `~/.claude/state/jira-ticket-flow/settings.json`,
 ## Requirements
 
 Claude Code with the Atlassian connector, the GitHub CLI (`gh`) signed in, and Python 3. The review page also needs the claude-artifacts connector.
+
+## Build and upload
+
+Build the upload zip from a commit, never from the folder: `git archive` takes only tracked files, so caches and editor files stay out, and `.gitattributes` leaves out `tests/`. From the repo root, on the commit to ship:
+
+```bash
+version=$(python3 -c "import json; print(json.load(open('plugins/jira-workflow/.claude-plugin/plugin.json'))['version'])")
+git archive --format=zip -o "jira-workflow-$version.zip" HEAD:plugins/jira-workflow
+zipinfo -1 "jira-workflow-$version.zip"
+```
+
+Check the listing before uploading: `.claude-plugin/plugin.json` at the top, then `hooks/`, `rules/`, `skills/`, and this README, with no `tests/`. An Owner uploads the zip in claude.ai Organization settings. Run `claude plugin validate plugins/jira-workflow` first.
+
+## Updating
+
+Raise `version` in `.claude-plugin/plugin.json`, commit, build the zip as above, and have an Owner upload it over the old one. Each person's settings, queue, and queue page live outside the plugin (`~/.claude/state/jira-ticket-flow/` and their claude.ai account), so an update keeps them.
+
+## Uninstalling
+
+Removing the plugin leaves three things behind:
+
+- **The state folder**, `~/.claude/state/jira-ticket-flow/`: `settings.json`, `queue.json`, `artifact.json`, and `setup-declined` if setup was turned down. Delete the folder to remove them.
+- **The queue page**, an artifact in the person's claude.ai account (its link is in `artifact.json`). It can still change Jira through their Atlassian connector when opened, so delete it in claude.ai.
+- **Comments and changes already made in Jira**, which stay as they are.

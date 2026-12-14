@@ -90,8 +90,8 @@ IT15 Restricted-data scan and the test-fixture name check over each plugin, and
 `final_qa.py` runs each plugin's `tests/`.
 
 - [`plugins/jira-workflow/`](plugins/jira-workflow/): two Claude Code skills that
-  draft Jira ticket updates into a review queue for a person to approve. It is
-  not installable yet; see its README.
+  draft Jira ticket updates into a review queue for a person to approve. Its
+  README covers setup, building the upload zip, updating, and uninstalling.
 
 ### Skill tooling
 
