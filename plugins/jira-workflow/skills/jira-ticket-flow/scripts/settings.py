@@ -63,6 +63,7 @@ def check(settings: object) -> dict:
     if not (isinstance(days, int) and not isinstance(days, bool) and days > 0):
         raise SettingsError("'default_days' must be a whole number above zero")
     checked = {**DEFAULTS, **settings, "repos": filled}
+    checked["repos_root"] = _folder("repos_root", settings["repos_root"], "~/Code", "is missing or empty")
     if "notes_dir" in settings:
         checked["notes_dir"] = _folder("notes_dir", settings["notes_dir"], "~/Documents/Plan Notes",
                                        "must be a folder path; leave it out for no plan notes")

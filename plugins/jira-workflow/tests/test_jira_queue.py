@@ -427,6 +427,12 @@ class Settings(unittest.TestCase):
             settings.load(HERE / "fixtures" / "no-such-settings.json")
         self.assertIn("setup", str(caught.exception))
 
+    def test_repos_root_expands_home_and_must_be_absolute(self):
+        self.assertEqual(settings.check(self.raw())["repos_root"], str(Path.home() / "repos"))
+        for value in ("repos", "~no-such-user-here/repos"):
+            with self.subTest(value=value):
+                self.assertRefused(dict(self.raw(), repos_root=value), "'repos_root'")
+
     def test_notes_dir_is_optional(self):
         self.assertNotIn("notes_dir", settings.check(self.raw()))
 

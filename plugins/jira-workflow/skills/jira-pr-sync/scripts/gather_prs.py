@@ -51,7 +51,10 @@ def github_slug(repo_dir):
 
 def find_repos(config):
     """Every git repo under repos_root whose origin is owned by github_owner."""
-    root = Path(config["repos_root"]).expanduser()
+    root = Path(config["repos_root"])
+    if not root.is_dir():
+        sys.exit(f"jira-ticket-flow settings: 'repos_root' {root} is not a folder; "
+                 "fix it with /jira-workflow:jira-ticket-flow setup")
     owner = config["github_owner"].lower() + "/"
     repos = []
     for repo_dir in sorted(root.iterdir()):

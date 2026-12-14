@@ -138,6 +138,15 @@ class Main(unittest.TestCase):
         self.assertEqual(result["open_prs_by_key"], {"PROJ-12": [pr()["url"]]})
 
 
+class FindRepos(unittest.TestCase):
+    def test_a_missing_repos_folder_stops_with_a_settings_message(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = dict(CONFIG, repos_root=str(Path(folder) / "gone"))
+            with self.assertRaises(SystemExit) as caught:
+                g.find_repos(config)
+        self.assertIn("jira-ticket-flow settings: 'repos_root'", str(caught.exception))
+
+
 class RunGh(unittest.TestCase):
     def test_a_hung_call_becomes_an_error_the_run_reports(self):
         with mock.patch.object(g.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 120)):

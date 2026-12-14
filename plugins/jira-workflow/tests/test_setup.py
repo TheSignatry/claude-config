@@ -76,6 +76,10 @@ class Hook(unittest.TestCase):
         self.write_settings(json.dumps(dict(GOOD, notes_dir="~no-such-user-here/Plan Notes")))
         self.assertIn("unknown home folder", self.run_hook())
 
+    def test_repos_root_with_an_unknown_home_offers_setup(self):
+        self.write_settings(json.dumps(dict(GOOD, repos_root="~no-such-user-here/Code")))
+        self.assertIn("'repos_root' starts with an unknown home folder", self.run_hook())
+
     def test_relative_notes_dir_offers_setup(self):
         self.write_settings(json.dumps(dict(GOOD, notes_dir="Plan Notes")))
         self.assertIn("'notes_dir'", self.run_hook())
