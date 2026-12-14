@@ -10,6 +10,7 @@ All data here is synthetic.
 
 import copy
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -243,7 +244,9 @@ class DraftStamp(unittest.TestCase):
         self.assertEqual(report["done"], [{"id": row["id"], "result": "https://example/5", "notes": []}])
 
     def test_rows_from_before_the_stamp_get_one_on_load(self):
-        path = Path(tempfile.mkdtemp()) / "queue.json"
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        path = Path(folder) / "queue.json"
         path.write_text(json.dumps({"next_id": 2, "items": [{"id": 1, "updated": "2026-12-01T00:00:00+00:00"}]}))
         with mock.patch.object(q, "QUEUE", path):
             self.assertEqual(q.load()["items"][0]["drafted"], "2026-12-01T00:00:00+00:00")
@@ -369,6 +372,16 @@ class Settings(unittest.TestCase):
         data = self.raw()
         data["repos"]["example-api"]["labels"] = ["web"]
         self.assertEqual(settings.check(data)["repos"]["example-api"]["labels"], ["web"])
+
+    def test_default_days_must_be_a_whole_number(self):
+        for days in (True, 0, -3, 2.5, "14"):
+            with self.subTest(days=days):
+                self.assertRefused(dict(self.raw(), default_days=days), "'default_days'")
+
+    def test_project_that_is_not_an_object_is_refused(self):
+        data = self.raw()
+        data["projects"]["PROJ"] = ["To Do", "Done"]
+        self.assertRefused(data, "project PROJ: 'flow'")
 
     def test_missing_file_says_to_run_setup(self):
         with self.assertRaises(settings.SettingsError) as caught:

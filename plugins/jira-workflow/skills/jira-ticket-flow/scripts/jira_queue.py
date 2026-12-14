@@ -31,7 +31,8 @@ new ticket, applies the field edits, and makes the forward move. It never posts 
 comment or makes a link. It saves "applying" (with the replaced values, and a new
 ticket's key once it has one) before and during its writes, and "done" after. It acts only while db
 meta/render holds this page's render id, so a tab left open on an older render
-cannot write to Jira: Claude saves the id after every publish.
+cannot write to Jira. Claude saves the id after every publish, and the page claims the
+slot when it opens and finds an older id there.
 `apply` reads those documents (db_list output, one JSON object per line) and applies
 the ones that still fit the queue. It never approves edited wording or acts on Jira:
 it reports those for Claude to check and carry out.
@@ -41,8 +42,9 @@ rules are checked by status and assignee as of the click, and a description Jira
 as HTML (images, mentions, panels) stops the row for Claude. For a new ticket it first
 searches for one the viewer already created with the same summary, so a retry never makes
 a duplicate. On Mark
-posted it finds the viewer's own comment on the ticket: made after the draft, sharing at
-least 80% of its words, and not already recorded for another row. A pending row with a
+posted it finds the viewer's own comment on the ticket: made no earlier than 2 minutes
+before the row was queued, sharing at least 80% of the words in the two texts together,
+and not already recorded for another row. A pending row with a
 comment is acted on only after Approve on the page has moved it to "Waiting for you to
 post" and the viewer clicks Mark posted there.
 
@@ -132,7 +134,7 @@ def load() -> dict:
         return {"next_id": 1, "items": []}
     queue = json.loads(QUEUE.read_text(encoding="utf-8"))
     for item in queue["items"]:
-        item.setdefault("drafted", item["updated"])  # rows queued before the draft stamp existed
+        item.setdefault("drafted", item["updated"])  # rows the personal copy queued before the draft stamp
     return queue
 
 
@@ -203,7 +205,7 @@ def read_decisions(path: Path) -> list:
 def draft_stamp(item: dict) -> str:
     """When the row's draft last changed. Page decisions carry it as item_updated, so a
     state change (approved, posted) never turns a decision stale; a new draft does.
-    Items queued before "drafted" existed fall back to "updated"."""
+    Items queued before "drafted" existed (the personal copy's queue.json) fall back to "updated"."""
     return item.get("drafted") or item["updated"]
 
 
@@ -546,7 +548,7 @@ def render(queue: dict, config: dict, render_id: str) -> str:
     closed_rows = "\n".join(
         f"<tr><td class=\"n\">{i['id']}</td><td>{ticket_link(i['ticket'], base)}</td><td>{esc(change_text(i))}</td>"
         f"<td>{esc(i['state'])}</td><td>{esc(i['updated'][:10])}</td><td>{result_html(i['result'])}</td></tr>"
-        for i in closed) or '<tr id="log-empty"><td colspan="6">Nothing posted, rejected, or failed in the last 14 days.</td></tr>'
+        for i in closed) or '<tr id="log-empty"><td colspan="6">Nothing posted, rejected, or failed in the last {SHOW_CLOSED_DAYS} days.</td></tr>'
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -565,7 +567,7 @@ def render(queue: dict, config: dict, render_id: str) -> str:
   <div><b id="n-pending">{len(pending)}</b>pending</div>
   <div><b>{tickets}</b>tickets</div>
   <div><b>{flagged}</b>flagged</div>
-  <div><b id="n-closed" data-base="{len(closed)}">{len(closed)}</b>closed, 14 days</div>
+  <div><b id="n-closed" data-base="{len(closed)}">{len(closed)}</b>closed, {SHOW_CLOSED_DAYS} days</div>
 </div>
 <div class="bar"><p id="dbnote" aria-live="polite">Loading the approval controls.</p><button id="approve-all" hidden>Approve all unflagged</button></div>
 <h2>Waiting for you to post in Jira</h2>

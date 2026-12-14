@@ -295,11 +295,16 @@ function overlap(a, b) {
   return shared / ((a.size + b.size - shared) || 1);
 }
 
-// Comments by the viewer, made after the draft, sharing at least 80% of their words
-// with it, and not already recorded for another row.
+// A posted comment may be timed a little before the row's queue time when the clocks differ.
+const COMMENT_SLACK_MS = 2 * 60 * 1000;
+// Shared words over all the words in either text: Jira's editor changes some formatting.
+const MIN_OVERLAP = 0.8;
+
+// Comments by the viewer, made no earlier than COMMENT_SLACK_MS before the row was queued,
+// with a word overlap of at least MIN_OVERLAP, and not already recorded for another row.
 async function findComment(card, spec, myId) {
   const want = words(spec.comment);
-  const since = Date.parse(spec.created) - 120000;
+  const since = Date.parse(spec.created) - COMMENT_SLACK_MS;
   const taken = new Set(DATA.claimed_comments || []);
   for (const [id, d] of decided) if (id !== card.dataset.id && d && d.comment_id) taken.add(String(d.comment_id));
   for (const f of finished.values()) if (f.comment_id) taken.add(f.comment_id);  // claimed by Claude, not yet republished
@@ -312,7 +317,7 @@ async function findComment(card, spec, myId) {
     for (const c of list) {
       if (jiraTime(c.created) < since) { older = true; continue; }
       if (!c.author || c.author.accountId !== myId || taken.has(String(c.id))) continue;
-      if (overlap(want, words(plainText(c.body))) >= 0.8) hits.push(String(c.id));
+      if (overlap(want, words(plainText(c.body))) >= MIN_OVERLAP) hits.push(String(c.id));
     }
     if (older || page.isLast !== false || list.length === 0) break;
     start += list.length;
@@ -415,6 +420,9 @@ function renderTime(id) { return /^\d{8}T\d{12}-[0-9a-f]+$/.test(String(id || ''
 // The page acts in Jira only while meta/render names it or an older render. It claims the
 // slot when it is newer, so a session that publishes without saving the id doesn't disable
 // it, and a tab left on an older render still refuses. Never judged or claimed from a cache.
+// The read and the claim are two calls (the page's db has only get, set, and delete), so a
+// tab that reads an older id just before Claude saves a newer one can still claim the slot.
+// That needs a tab open across a publish; Claude's next save of the id ends it.
 async function current() {
   const snap = await db.doc('meta/render').get();
   if (snap.metadata && snap.metadata.fromCache) return false;

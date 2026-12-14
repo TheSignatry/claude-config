@@ -8,6 +8,7 @@ does or doesn't hold stand-in git and gh commands. All data here is synthetic.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,7 @@ GOOD = json.loads((HERE / "fixtures" / "settings.json").read_text(encoding="utf-
 class Hook(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
         self.state = self.home / ".claude" / "state" / "jira-ticket-flow"
         self.state.mkdir(parents=True)
         self.tools = self.home / "bin"
@@ -109,7 +111,9 @@ class Hook(unittest.TestCase):
 
 class Save(unittest.TestCase):
     def setUp(self):
-        self.path = Path(tempfile.mkdtemp()) / "state" / "settings.json"
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        self.path = Path(folder) / "state" / "settings.json"
 
     def test_empty_name_is_not_saved(self):
         with self.assertRaises(settings.SettingsError):
