@@ -11,7 +11,7 @@ const cards = [...document.querySelectorAll('article.item[data-id]')];
 const note = document.getElementById('dbnote');
 const allBtn = document.getElementById('approve-all');
 const decided = new Map();
-const plans = new Map();
+const applyPlans = new Map();
 const finished = new Map();  // id -> {row, comment_id}: cards this tab moved to the log
 const undone = new Set();    // ids whose record this tab deleted with Undo
 const HALTED = ['Blocked', 'Canceled', 'ARCHIVED'];
@@ -518,7 +518,7 @@ async function prepare(card) {
       }
       plan = {commentId, from: issue.status};
     }
-    plans.set(card.dataset.id, plan);
+    applyPlans.set(card.dataset.id, plan);
     const list = part(card, '.confirm ul');
     list.replaceChildren(...lines.map(text => { const li = document.createElement('li'); li.textContent = text; return li; }));
     part(card, '.confirm').hidden = false;
@@ -554,13 +554,13 @@ async function applyTicket(card, spec, plan) {
     if (!hasLink(await readLinks(key), l)) throw {code: 'tool_error', message: `The link "${linkText(l, key)}" did not show on ${key} as drafted. Check ${key}'s links in Jira and leave the rest for Claude.`};
     notes.push(`linked: ${linkText(l, key)}`);
   }
-  plans.delete(card.dataset.id);
+  applyPlans.delete(card.dataset.id);
   await save(card, 'done', {result: DATA.base + key, created_key: key, notes});
 }
 
 async function applyNow(card) {
   const spec = AUTO[card.dataset.id];
-  const plan = plans.get(card.dataset.id);
+  const plan = applyPlans.get(card.dataset.id);
   if (!plan) return;
   part(card, '.confirm').hidden = true;
   showError(card, '');
@@ -593,7 +593,7 @@ async function applyNow(card) {
       notes.push(`updated ${spec.key}: ${fp.edits.map(e => e.id).concat(fp.assignee ? ['assignee'] : []).join(', ')}`);
     }
     notes.push(...fp.applied);
-    plans.delete(card.dataset.id);
+    applyPlans.delete(card.dataset.id);
     await save(card, 'done', {result: DATA.base + spec.key + (plan.commentId ? '?focusedCommentId=' + plan.commentId : ''),
                               notes, before: fp.before, ...claim});
   } catch (err) {
@@ -620,7 +620,7 @@ function onClick(card, act) {
   if (!jira || !AUTO[card.dataset.id]) return;
   if (act === 'prepare' || act === 'retry') return prepare(card);
   if (act === 'apply-now') return applyNow(card);
-  if (act === 'cancel-apply') { part(card, '.confirm').hidden = true; plans.delete(card.dataset.id); return; }
+  if (act === 'cancel-apply') { part(card, '.confirm').hidden = true; applyPlans.delete(card.dataset.id); return; }
   if (act === 'leave') {
     if (card.dataset.state !== 'pending') return save(card, 'posted');
     return card.dataset.comment === '1' ? save(card, 'posted', {approved: true}) : save(card, 'approve');

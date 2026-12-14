@@ -161,14 +161,14 @@ def main():
                 continue
             if repo_config is None:
                 unconfigured.setdefault(name, set()).add(pr["baseRefName"])
-            settings = repo_config or {}
-            release_branch = settings.get("release_branch", "main")
+            repo_settings = repo_config or {}
+            release_branch = repo_settings.get("release_branch", "main")
             linked = jira_keys(pr["title"] + " " + pr["headRefName"], project_keys)
 
             is_release_pr = (
                 any(e["event"] == "merged" for e in events)
                 and pr["baseRefName"] == release_branch
-                and pr["headRefName"] == settings.get("dev_branch")
+                and pr["headRefName"] == repo_settings.get("dev_branch")
             )
             release_keys, truncated = [], False
             if is_release_pr:
@@ -197,9 +197,9 @@ def main():
                 "body_keys": [k for k in jira_keys(pr["body"], project_keys) if k not in linked + release_keys],
                 "summary": first_paragraph(pr["body"]),
                 "configured": repo_config is not None,
-                "dev_branch": settings.get("dev_branch"),
+                "dev_branch": repo_settings.get("dev_branch"),
                 "release_branch": release_branch,
-                "default_ticket": settings.get("default_ticket"),
+                "default_ticket": repo_settings.get("default_ticket"),
             })
 
     json.dump({

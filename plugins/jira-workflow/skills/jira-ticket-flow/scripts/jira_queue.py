@@ -89,9 +89,9 @@ import secrets
 import sys
 from pathlib import Path
 
-from settings import load_or_exit as load_settings
+from settings import SETTINGS, load_or_exit as load_settings
 
-STATE_DIR = Path.home() / ".claude" / "state" / "jira-ticket-flow"
+STATE_DIR = SETTINGS.parent
 QUEUE = STATE_DIR / "queue.json"
 ASSETS = Path(__file__).resolve().parent.parent / "assets"  # page script and styles; logos from signatry-brand-core
 STATES = ("pending", "approved", "posted", "rejected", "failed")
@@ -142,11 +142,12 @@ def save(queue: dict) -> None:
 
 
 def add(queue: dict, drafts: list[dict]) -> tuple[list[int], list[int]]:
-    """Return the ids added or replaced, and the ids skipped because they are already approved."""
+    """Return the ids added or replaced, and the ids skipped because they are already approved.
+    Raises ValueError on a draft with nothing to do, before anything is saved."""
     ids, kept = [], []
     for draft in drafts:
         if not draft.get("ticket") or not any(draft.get(k) for k in ("comment", "status_to", "new_ticket", "fields")):
-            sys.exit(f"draft needs a ticket and a comment, status_to, new_ticket, or fields: {draft}")
+            raise ValueError(f"draft needs a ticket and a comment, status_to, new_ticket, or fields: {draft}")
         fields = {k: draft.get(k) for k in ITEM_FIELDS}
         fields["flags"] = fields["flags"] or []
         key = (fields["ticket"], fields["source"], fields["moment"])
@@ -172,12 +173,13 @@ def add(queue: dict, drafts: list[dict]) -> tuple[list[int], list[int]]:
 
 def set_state(queue: dict, ids: list[int], state: str, result: str, comment: str | None,
               comment_only: bool = False) -> None:
+    """Raises ValueError on an unknown id, or --comment-file with several ids, before anything changes."""
     found = {i["id"]: i for i in queue["items"]}
     missing = [n for n in ids if n not in found]
     if missing:
-        sys.exit(f"no queue items numbered {missing}")
+        raise ValueError(f"no queue items numbered {missing}")
     if comment is not None and len(ids) != 1:
-        sys.exit("--comment-file applies to one item at a time")
+        raise ValueError("--comment-file applies to one item at a time")
     for n in ids:
         stamp = now()
         found[n].update(state=state, result=result or found[n]["result"], updated=stamp)
@@ -214,6 +216,11 @@ def stale_reason(item: dict | None, decision: dict) -> str:
     return ""
 
 
+def new_wording(item: dict, comment: str | None) -> bool:
+    """Whether a page approval carries wording other than the row's comment."""
+    return comment is not None and comment.strip() != (item.get("comment") or "").strip()
+
+
 def apply_decisions(queue: dict, decisions: list) -> dict:
     """Apply page decisions that still fit the queue. Edited wording, rows with no
     comment, and "posted" claims are only reported: Claude checks and carries them out.
@@ -234,8 +241,7 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
             report["stale"].append({"id": n if type(n) is int else None, "reason": "malformed decision"})
             continue
         item = items.get(n)
-        if item is not None and item["state"] == ALREADY.get(action) and \
-                not (action == "approve" and comment is not None and comment.strip() != (item.get("comment") or "").strip()):
+        if item is not None and item["state"] == ALREADY.get(action) and not (action == "approve" and new_wording(item, comment)):
             continue  # already true, recorded by Claude or an earlier pickup
         if action == "done" and item is not None and item["state"] in OPEN_STATES \
                 and decision.get("item_updated") != draft_stamp(item):
@@ -259,7 +265,7 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
         elif action == "done":
             item.update(state="posted", result=result, updated=now())
             report["done"].append({"id": n, "result": result, "notes": notes})
-        elif comment is not None and comment.strip() != (item.get("comment") or "").strip():
+        elif new_wording(item, comment):
             report["edited"].append({"id": n, "comment": comment.strip()})
         elif not item.get("comment"):
             report["ready"].append(n)
@@ -601,6 +607,13 @@ def main() -> None:
     args = parser.parse_args()
 
     queue = load()
+    try:
+        run(args, queue)
+    except ValueError as err:
+        sys.exit(str(err))
+
+
+def run(args: argparse.Namespace, queue: dict) -> None:
     if args.command == "add":
         drafts = json.load(sys.stdin)
         ids, kept = add(queue, drafts if isinstance(drafts, list) else [drafts])
