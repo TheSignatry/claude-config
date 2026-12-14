@@ -1,0 +1,143 @@
+"""Tests for gather_prs.py: matching PRs to tickets, the event window, and the output.
+
+Run from the repo root:
+    python3 -m unittest discover -s plugins/jira-workflow/tests
+gh and git are never run: the tests stand in for them. All data here is synthetic.
+"""
+
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE.parent / "skills" / "jira-pr-sync" / "scripts" / "gather_prs.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import gather_prs as g  # noqa: E402
+
+sys.path.insert(0, str(HERE.parent / "skills" / "jira-ticket-flow" / "scripts"))
+import settings  # noqa: E402
+
+CONFIG = settings.load(HERE / "fixtures" / "settings.json")
+
+
+class JiraKeys(unittest.TestCase):
+    def test_key_forms(self):
+        cases = {
+            "PROJ-12: fix totals": ["PROJ-12"],
+            "proj12-fix-totals": ["PROJ-12"],
+            "proj_12_fix": ["PROJ-12"],
+            "Proj-12 and PROJ-12 again": ["PROJ-12"],
+            "PROJ-12 then PROJ-9": ["PROJ-12", "PROJ-9"],
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(g.jira_keys(text, ["PROJ"]), want)
+
+    def test_no_match_inside_a_word_or_on_long_numbers(self):
+        for text in ("XPROJ-12", "subproj12", "PROJ-1234567", "PROJECT-12", "", None):
+            with self.subTest(text=text):
+                self.assertEqual(g.jira_keys(text, ["PROJ"]), [])
+
+    def test_a_key_that_starts_another_key(self):
+        self.assertEqual(g.jira_keys("PR-5 and PRX-6", ["PR", "PRX"]), ["PR-5", "PRX-6"])
+        self.assertEqual(g.jira_keys("prx6-branch", ["PR", "PRX"]), ["PRX-6"])
+
+
+def pr(**over):
+    base = {"number": 20, "title": "PROJ-12: fix totals", "url": "https://github.com/example-org/example-api/pull/20",
+            "state": "OPEN", "isDraft": False, "baseRefName": "dev", "headRefName": "proj12-fix-totals",
+            "author": {"login": "someone"}, "createdAt": "2026-12-01T00:00:00Z", "mergedAt": None,
+            "closedAt": None, "body": ""}
+    base.update(over)
+    return base
+
+
+class EventsInWindow(unittest.TestCase):
+    SINCE = "2026-12-01"
+
+    def test_opened_on_the_first_day_counts(self):
+        self.assertEqual(g.events_in_window(pr(), self.SINCE), [{"event": "opened", "at": "2026-12-01T00:00:00Z"}])
+
+    def test_opened_the_day_before_does_not(self):
+        self.assertEqual(g.events_in_window(pr(createdAt="2026-11-30T23:59:59Z"), self.SINCE), [])
+
+    def test_merged_inside_the_window(self):
+        events = g.events_in_window(pr(createdAt="2026-11-20T00:00:00Z", state="MERGED",
+                                       mergedAt="2026-12-02T00:00:00Z", closedAt="2026-12-02T00:00:00Z"), self.SINCE)
+        self.assertEqual(events, [{"event": "merged", "at": "2026-12-02T00:00:00Z"}])
+
+    def test_closed_without_merging(self):
+        events = g.events_in_window(pr(createdAt="2026-11-20T00:00:00Z", state="CLOSED",
+                                       closedAt="2026-12-03T00:00:00Z"), self.SINCE)
+        self.assertEqual(events, [{"event": "closed", "at": "2026-12-03T00:00:00Z"}])
+
+
+class FirstParagraph(unittest.TestCase):
+    def test_skips_comments_and_headings(self):
+        body = "<!-- template note -->\n\n## Summary\n\nFixes the totals\nin the report.\n\nMore."
+        self.assertEqual(g.first_paragraph(body), "Fixes the totals in the report.")
+
+    def test_empty_and_capped(self):
+        self.assertEqual(g.first_paragraph(None), "")
+        self.assertEqual(len(g.first_paragraph("x" * 1000)), 400)
+
+
+class Main(unittest.TestCase):
+    """The whole run, with gh answered from canned listings."""
+
+    def run_main(self, listings, commits=()):
+        def fake_gh(*args):
+            if args[:2] == ("api", "user"):
+                return "me\n"
+            if args[:2] == ("pr", "view"):
+                return "".join(f"{c}\n" for c in commits)
+            state = args[args.index("--state") + 1]
+            return json.dumps(listings.get(state, []))
+
+        out = io.StringIO()
+        with mock.patch.object(g, "load_settings", return_value=CONFIG), \
+                mock.patch.object(g, "find_repos", return_value=[("example-api", "example-org/example-api")]), \
+                mock.patch.object(g, "run_gh", side_effect=fake_gh), \
+                mock.patch.object(sys, "argv", ["gather_prs.py", "--since", "2026-12-01"]), \
+                redirect_stdout(out):
+            g.main()
+        return json.loads(out.getvalue())
+
+    def test_release_pr_collects_the_keys_its_commits_name(self):
+        release = pr(number=30, title="Release", baseRefName="main", headRefName="dev", state="MERGED",
+                     createdAt="2026-12-02T00:00:00Z", mergedAt="2026-12-03T00:00:00Z", closedAt="2026-12-03T00:00:00Z")
+        result = self.run_main({"all": [release]}, commits=["Merge pull request 20 from example-org/proj12-fix",
+                                                           "PROJ-14: tidy"])
+        row = result["pull_requests"][0]
+        self.assertTrue(row["is_release_pr"])
+        self.assertEqual(row["release_keys"], ["PROJ-12", "PROJ-14"])
+
+    def test_a_merge_into_dev_is_not_a_release(self):
+        merged = pr(state="MERGED", mergedAt="2026-12-03T00:00:00Z", closedAt="2026-12-03T00:00:00Z")
+        row = self.run_main({"all": [merged]})["pull_requests"][0]
+        self.assertFalse(row["is_release_pr"])
+        self.assertEqual(row["linked_keys"], ["PROJ-12"])
+
+    def test_open_prs_are_indexed_by_key(self):
+        result = self.run_main({"open": [pr()]})
+        self.assertEqual(result["open_prs_by_key"], {"PROJ-12": [pr()["url"]]})
+
+
+class Settings(unittest.TestCase):
+    def test_missing_settings_stop_the_script_with_a_message(self):
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True,
+                                    env={"HOME": home, "PATH": "/usr/bin:/bin"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("jira-ticket-flow settings: no settings", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()
