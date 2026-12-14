@@ -10,6 +10,7 @@ Give the row `ticket: "NEW-{n}"` and write `new_ticket` in the shape the queue p
  "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-140", "wording": "blocks"}]}
 ```
 
+- `labels` starts with the `labels` of the repo the work is in, from the settings (`settings.py show`), plus any the user asks for.
 - `NEW` in a link is the ticket being created. Exactly one end of each link is `NEW`; the other is a ticket that exists.
 - `type` is the link type's name, from `listJiraIssueLinkTypes` (find it with `discover`, run it through `executeRead`). "implements" is `Polaris work item link`.
 - The inward ticket is the one the wording starts from ("NEW blocks PROJ-140").

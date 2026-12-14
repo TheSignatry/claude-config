@@ -24,7 +24,7 @@ Jira is what the team reads: progress, and the questions they need to answer. Mo
 
 ## Configuration and state
 
-- `~/.claude/state/jira-ticket-flow/settings.json` holds `name` (for the disclosure line), `jira_site` (pass it as `cloudId`), `connector` (the Atlassian connector's name, "Atlassian MCP" when unset), project flows, and each repo's `dev_branch` and `release_branch`. `scripts/settings.py` loads and checks it for both skills. A repo not in it is out of scope: say so, and offer to add it through setup. When a script stops on the settings, say what it reported and offer setup.
+- `~/.claude/state/jira-ticket-flow/settings.json` holds `name` (for the disclosure line), `jira_site` (pass it as `cloudId`), `connector` (the Atlassian connector's name, "Atlassian MCP" when unset), project flows, and each repo's `dev_branch`, `release_branch`, optional `default_ticket` (the umbrella ticket for PRs with no key), and optional `labels` (put on new tickets for that repo). `scripts/settings.py` loads and checks it for both skills. A repo not in it is out of scope: say so, and offer to add it through setup. When a script stops on the settings, say what it reported and offer setup.
 - The queue, its page, and their state are covered in `references/queue.md`. How the page saves decisions and applies rows in Jira itself is in `python3 scripts/jira_queue.py --help`; read it when the page misbehaves or has to be remade.
 - Plan notes: read `references/notes.md` before a step that reads or changes one. When `settings.py notes-dir` prints `none`, skip every plan-note step.
 - Paths in this skill are relative to the skill folder.

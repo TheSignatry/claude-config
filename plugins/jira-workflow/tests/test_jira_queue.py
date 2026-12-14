@@ -329,6 +329,16 @@ class Settings(unittest.TestCase):
         data["repos"]["example-api"] = {"release_branch": "main"}
         self.assertRefused(data, "repo example-api: 'dev_branch'")
 
+    def test_repo_labels_must_be_label_names(self):
+        for labels in ("web", ["web", ""], [3]):
+            with self.subTest(labels=labels):
+                data = self.raw()
+                data["repos"]["example-api"]["labels"] = labels
+                self.assertRefused(data, "repo example-api: 'labels'")
+        data = self.raw()
+        data["repos"]["example-api"]["labels"] = ["web"]
+        self.assertEqual(settings.check(data)["repos"]["example-api"]["labels"], ["web"])
+
     def test_missing_file_says_to_run_setup(self):
         with self.assertRaises(settings.SettingsError) as caught:
             settings.load(HERE / "fixtures" / "no-such-settings.json")

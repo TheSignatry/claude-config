@@ -25,7 +25,8 @@
     },
     "example-web": {
       "dev_branch": "staging",
-      "release_branch": "main"
+      "release_branch": "main",
+      "labels": ["web"]
     },
     "example-pipeline": {
       "dev_branch": "dev",
