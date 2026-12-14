@@ -26,6 +26,10 @@ For every immediate subdirectory of skills/ (each a skill package), checks:
      credentials/keys/private-key blocks. Any hit hard-fails the build.
      Matched values are never printed in full, only masked.
 
+Plugins under plugins/ (next to skills/) get the Restricted-data scan and
+the test-fixture name check only: they are not skill packages, so the
+frontmatter, link, and changelog checks don't apply.
+
 Usage:
   python3 skills/lint_skills.py [--path skills] [--strict] [--json]
 
@@ -47,6 +51,7 @@ SEVERITY_WARNING = "WARNING"
 SEVERITY_CRITICAL = "CRITICAL"  # restricted-data findings (IT15)
 
 TEXT_EXTS = {".md", ".py", ".json", ".txt", ".yaml", ".yml", ".js", ".ts", ".sh", ".svg"}
+PLUGIN_TEXT_EXTS = TEXT_EXTS | {".mjs", ".css"}  # the jira-workflow plugin's page tests and styles
 # The only file allowed to live in a skill's state/ directory in the repo.
 # Kept in sync with package_skill.py's STATE_KEEP_FILES.
 STATE_KEEP_FILES = {".gitkeep"}
@@ -364,7 +369,7 @@ def check_no_shipped_state(skill_dir):
     )]
 
 
-def check_fixture_names(skill_dir):
+def check_fixture_names(skill_dir, profile=None):
     """No committed test fixture may carry a real person's name.
 
     Test fixtures built from connector data start out with real staff names
@@ -378,8 +383,9 @@ def check_fixture_names(skill_dir):
     per-user state, so this check only has teeth on a machine that has one,
     and it must never turn lint red elsewhere (see check_no_shipped_state).
     tests/ never ships either way -- package_skill.py excludes it. Names are
-    counted, not printed."""
-    profile = skill_dir.parent / "acos-aboutme" / "state" / "profile.json"
+    counted, not printed. A plugin, which doesn't sit beside acos-aboutme,
+    passes the profile's path."""
+    profile = profile or skill_dir.parent / "acos-aboutme" / "state" / "profile.json"
     if not profile.is_file():
         return []
     try:
@@ -640,6 +646,31 @@ def lint_skill(skill_dir, schema, allowlist=None):
     return issues
 
 
+def discover_plugins(skills_root):
+    """The plugin folders in plugins/, the sibling of the skills/ folder being linted."""
+    plugins = skills_root.parent / "plugins"
+    if not plugins.is_dir():
+        return []
+    return sorted(d for d in plugins.iterdir() if d.is_dir() and not d.name.startswith("."))
+
+
+def lint_plugin(plugin_dir, skills_root):
+    """The Restricted-data scan (IT15) of every text file in a plugin, and the
+    fixture-name check on its tests/, with the profile from skills_root."""
+    issues = []
+    for file_path in sorted(plugin_dir.rglob("*")):
+        if not file_path.is_file() or file_path.suffix.lower() not in PLUGIN_TEXT_EXTS:
+            continue
+        try:
+            content = file_path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        for path, lineno, rule in scan_restricted_data(file_path.relative_to(plugin_dir.parent), content):
+            issues.append((SEVERITY_CRITICAL, f"plugins/{path}:{lineno}: {rule}"))
+    issues.extend(check_fixture_names(plugin_dir, skills_root / "acos-aboutme" / "state" / "profile.json"))
+    return issues
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--path", default=str(Path(__file__).parent), help="Path to the skills/ directory")
@@ -662,9 +693,10 @@ def main():
     report = {}
     has_error = False
     has_warning = False
-    for skill_dir in skill_dirs:
-        issues = lint_skill(skill_dir, schema, allowlist)
-        report[skill_dir.name] = issues
+    linted = [(d.name, lint_skill(d, schema, allowlist)) for d in skill_dirs]
+    linted += [(f"plugins/{d.name}", lint_plugin(d, root)) for d in discover_plugins(root)]
+    for name, issues in linted:
+        report[name] = issues
         for severity, _ in issues:
             if severity in (SEVERITY_ERROR, SEVERITY_CRITICAL):
                 has_error = True

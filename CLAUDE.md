@@ -31,7 +31,8 @@ come first because the judgment checks below consume their output:
    flags two things no single existing script checks: a skill with
    deferred content but no `skills/deferred_usage.json` entry, and a
    skill whose frontmatter `version`/`release_date` don't match
-   `README.md`'s table. It also runs every skill's `tests/` suite.
+   `README.md`'s table. It also runs every skill's `tests/` suite, and
+   lints and tests each plugin under `plugins/` in its own table.
    Investigate anything under `BLOCKING` before doing anything else. It
    means an IT15 CRITICAL finding, a schema/changelog-standard ERROR, or
    a failing test suite somewhere.
@@ -145,7 +146,7 @@ come first because the judgment checks below consume their output:
 ## Data handling
 
 `lint_skills.py`'s Restricted-data scan (IT15) covers SSNs, payment cards,
-bank/account numbers, and credentials across every skill's text files — a
-backstop, not the only safeguard. Anything Restricted found outside a skill
-(donor SSNs, health/financial detail, Board-only material) should never be
+bank/account numbers, and credentials across every skill's and every
+plugin's (`plugins/`) text files — a backstop, not the only safeguard.
+Anything Restricted found outside a skill (donor SSNs, health/financial detail, Board-only material) should never be
 processed — stop and point to IT15/IT14 Policy 10.

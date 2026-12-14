@@ -84,8 +84,10 @@ the only safety net for that state.
 
 ### Plugins (`plugins/`)
 
-Claude Code plugins in progress. They sit outside `skills/`, so the skill
-tooling below doesn't lint, audit, or package them.
+Claude Code plugins. They sit outside `skills/`, so the skill tooling below
+doesn't audit or package them. `lint_skills.py` and `final_qa.py` do run the
+IT15 Restricted-data scan and the test-fixture name check over each plugin, and
+`final_qa.py` runs each plugin's `tests/`.
 
 - [`plugins/jira-workflow/`](plugins/jira-workflow/): two Claude Code skills that
   draft Jira ticket updates into a review queue for a person to approve. It is
@@ -107,7 +109,9 @@ tooling below doesn't lint, audit, or package them.
   folder-structure standard above: frontmatter must not nest `version`/
   `release_date` (or anything else) under a `metadata:` block, `_exclude/CHANGELOG.md`
   must exist and be non-empty, and no changelog/revision-history section may
-  remain inline in `SKILL.md`.
+  remain inline in `SKILL.md`. Each plugin under `plugins/` gets the IT15 scan
+  (`.mjs` and `.css` included) and the test-fixture name check, under its own
+  `plugins/{name}` line.
 - **`skills/skill_budget_audit.py`** — advisory only (never blocks a build,
   unlike lint): estimates how much of a skill's content loads into Claude's
   context and flags ways to reduce it — a `SKILL.md` body that's an outlier

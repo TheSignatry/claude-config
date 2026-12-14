@@ -6,7 +6,7 @@ Two Claude Code skills that keep Jira tickets in step with the work on them. Cla
 - `skills/jira-pr-sync`: drafts a comment and a forward status move for each pull request that opened, merged, or closed.
 - `rules/jira-rules.md`: the always-on rules these skills assume, given to Claude at each session start by `hooks/session_start.py`.
 
-This folder is the starting point for packaging the skills as one plugin; it is not installable yet. It sits outside `skills/`, so the org-skill lint, budget, and packaging scripts don't read it.
+This folder is the starting point for packaging the skills as one plugin; it is not installable yet. It sits outside `skills/`, so the org-skill budget and packaging scripts don't read it. `lint_skills.py` and `final_qa.py` run the IT15 scan and the test-fixture name check over it, and `final_qa.py` runs `tests/`.
 
 ## First run and configuration
 
