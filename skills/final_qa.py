@@ -21,7 +21,8 @@ every skill's data is in hand:
      build_zip() deletes old {slug}-*.zip files before writing the new one.
   6. Run the unit tests of every skill that has a tests/ directory
      (python3 -m unittest discover -s tests, from the skill's root). A
-     failing or erroring suite is BLOCKING, like an ERROR lint finding.
+     failing or erroring suite is BLOCKING, like an ERROR lint finding. A
+     passing suite that skipped tests shows PASS* and adds a warning.
      tests/ itself never ships -- package_skill.py excludes it.
   7. For each plugin under plugins/ (next to skills/): lint_skills.py's
      plugin checks (IT15 scan, fixture names) and its tests/ suite, as a
@@ -213,7 +214,12 @@ def print_summary(names, lint_results, budget_results, package_results, deferred
             budget_status = "OUTLIER" if budget_result["comparison"]["is_outlier"] else "ok"
 
         test = test_results.get(name)
-        test_status = "n/a" if test is None else ("PASS" if test["ok"] else "FAIL")
+        if test is None:
+            test_status = "n/a"
+        elif not test["ok"]:
+            test_status = "FAIL"
+        else:
+            test_status = "PASS*" if "skipped=" in test["note"] else "PASS"  # * : some tests skipped
 
         pkg = package_results.get(name, {})
         pkg_note = pkg.get("note") or pkg.get("reason") or "n/a"
@@ -244,6 +250,11 @@ def print_summary(names, lint_results, budget_results, package_results, deferred
         f"{name}: token-budget outlier (see _exclude/skill_budget_audit.md)"
         for name, result in sorted(budget_results.items())
         if result["comparison"]["is_outlier"]
+    )
+    warnings.extend(
+        f"{name}: tests passed, but some were skipped ({result['note']}); find out why before trusting the PASS"
+        for name, result in sorted(test_results.items())
+        if result["ok"] and "skipped=" in result["note"]
     )
     warnings.extend(deferred_gap_issues)
     warnings.extend(f"README.md: {msg}" for msg in readme_issues)
