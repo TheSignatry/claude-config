@@ -61,9 +61,9 @@ with the settings' connector as server:
                     {"path": "meta", "read": "owner", "write": "owner"}]},
    "mcp": {"servers": [{"server": "Atlassian MCP", "tools": ["atlassianUserInfo",
      "getJiraIssue", "listJiraIssueComments", "transitionJiraIssue", "editJiraIssue",
-     "createJiraIssue", "searchJiraIssuesUsingJql"]}]}}
-Leave out executeWrite: it would let the page make any write, comments included. Then
-save the render id.
+     "createJiraIssue", "searchJiraIssuesUsingJql", "executeWrite"]}]}}
+The page calls executeWrite only with createJiraIssueLink, to make a new ticket's links.
+Then save the render id.
 
 A draft (the JSON Claude pipes in):
   {"ticket": "PROJ-123", "title": "Retry uploads", "repo": "example-api",

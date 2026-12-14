@@ -8,7 +8,7 @@ State lives in `~/.claude/state/jira-ticket-flow/`: `settings.json`, and `artifa
 
 A row's state comes from its decision: none is pending; approved; applying (interrupted if it stays so); done; rejected; failed (the page could not finish it as drafted, with the reason). A decision made on an older draft shows as "decide again".
 
-What the page can finish, and so all Claude may queue: a comment on any ticket; a forward status move along a configured project's flow; edits to `description`, `summary`, `labels` (added only), or `assignee`, each but labels with its `base`; and a new ticket in the shape in `references/new-ticket.md`. Anything else goes to the user as a change to make in Jira by hand, with the text ready to paste.
+What the page can finish, and so all Claude may queue: a comment on any ticket; a forward status move along a configured project's flow; edits to `description`, `summary`, `labels` (added only), or `assignee`, each but labels with its `base`; and a new ticket in the shape in `references/new-ticket.md`, with links to existing tickets or to another row's `NEW-n`. Anything else goes to the user as a change to make in Jira by hand, with the text ready to paste.
 
 Without the claude-artifacts connector there is no page: say so, and give the user each draft as a change to make in Jira by hand.
 
