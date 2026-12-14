@@ -63,7 +63,7 @@ The script is read-only and reads the repos in parallel; a run takes seconds. Fo
 
 It also returns:
 
-- `repo_settings`: for each repo with a PR above, its `slug`, whether it is `configured`, and its `dev_branch`, `release_branch`, and `default_ticket` (unset ones are null).
+- `repo_settings`: for each repo with a PR above, its `slug`, whether it is `configured`, and its `dev_branch`, `release_branch`, and `default_ticket`. `dev_branch` and `default_ticket` are null when unset; `release_branch` is `main` when unset, which is only a guess in a repo that isn't `configured`.
 - `open_prs_by_key`: every open PR per key across all repos, whatever the window or repo filter.
 - `github_login`.
 - `unconfigured_repos`: repos with activity but no config, with their base branches.
