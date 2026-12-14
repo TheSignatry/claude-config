@@ -32,7 +32,8 @@ come first because the judgment checks below consume their output:
    deferred content but no `skills/deferred_usage.json` entry, and a
    skill whose frontmatter `version`/`release_date` don't match
    `README.md`'s table. It also runs every skill's `tests/` suite, and
-   lints and tests each plugin under `plugins/` in its own table.
+   lints and tests each plugin under `plugins/`, as `plugins/{name}` rows
+   of the same table.
    Investigate anything under `BLOCKING` before doing anything else. It
    means an IT15 CRITICAL finding, a schema/changelog-standard ERROR, or
    a failing test suite somewhere.

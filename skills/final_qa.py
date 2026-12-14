@@ -24,9 +24,10 @@ every skill's data is in hand:
      failing or erroring suite is BLOCKING, like an ERROR lint finding.
      tests/ itself never ships -- package_skill.py excludes it.
   7. For each plugin under plugins/ (next to skills/): lint_skills.py's
-     plugin checks (IT15 scan, fixture names) and its tests/ suite. Plugins
-     get their own table; they aren't budget-audited, packaged, or in
-     README's skill table. A finding or failure there is BLOCKING too.
+     plugin checks (IT15 scan, fixture names) and its tests/ suite, as a
+     plugins/{name} row of the same table and summary. Plugins aren't
+     budget-audited, packaged, or in README's skill table, so those columns
+     show n/a. A finding or failure there is BLOCKING too.
 
 This does NOT check org-instructions/ (that needs an actual regenerate-
 and-diff, not a static comparison) or whether README's prose descriptions
@@ -196,11 +197,11 @@ def run_test_phase(skill_dirs):
     return results
 
 
-def print_summary(skill_dirs, lint_results, budget_results, package_results, deferred_gap_issues, readme_issues,
+def print_summary(names, lint_results, budget_results, package_results, deferred_gap_issues, readme_issues,
                   test_results):
-    print(f"{'Skill':<30} {'Lint':<8} {'Budget':<10} {'Tests':<8} Package")
-    for skill_dir in skill_dirs:
-        name = skill_dir.name
+    """Prints one row per skill or plugins/{name}, then the counts, BLOCKING, and WARNINGS."""
+    print(f"{'Skill or plugin':<30} {'Lint':<8} {'Budget':<10} {'Tests':<8} Package")
+    for name in names:
         issues = lint_results.get(name, [])
         blocking = [i for i in issues if i[0] in (SEVERITY_ERROR, SEVERITY_CRITICAL)]
         lint_status = "FAIL" if blocking else ("WARN" if issues else "PASS")
@@ -218,7 +219,7 @@ def print_summary(skill_dirs, lint_results, budget_results, package_results, def
         pkg_note = pkg.get("note") or pkg.get("reason") or "n/a"
         print(f"{name:<30} {lint_status:<8} {budget_status:<10} {test_status:<8} {pkg_note}")
 
-    total = len(skill_dirs)
+    total = len(names)
     blocking_lines = [
         f"{name}: {severity} {message}"
         for name, issues in lint_results.items()
@@ -259,39 +260,6 @@ def print_summary(skill_dirs, lint_results, budget_results, package_results, def
         print("WARNINGS:")
         for line in warnings:
             print(f"  - {line}")
-
-
-def run_plugin_phase(root):
-    """Lints and tests each plugin, returning {"plugins/name": {"issues", "test"}}."""
-    plugin_dirs = discover_plugins(root)
-    tests = run_test_phase(plugin_dirs)
-    return {f"plugins/{d.name}": {"issues": lint_plugin(d, root), "test": tests.get(d.name)} for d in plugin_dirs}
-
-
-def print_plugin_summary(plugin_results):
-    """Prints the plugins' table and returns their blocking lines."""
-    if not plugin_results:
-        return []
-    print()
-    print(f"{'Plugin':<30} {'Lint':<8} Tests")
-    blocking = []
-    for name, result in sorted(plugin_results.items()):
-        issues, test = result["issues"], result["test"]
-        bad = [m for sev, m in issues if sev in (SEVERITY_ERROR, SEVERITY_CRITICAL)]
-        lint_status = "FAIL" if bad else ("WARN" if issues else "PASS")
-        test_status = "n/a" if test is None else ("PASS" if test["ok"] else "FAIL")
-        print(f"{name:<30} {lint_status:<8} {test_status}")
-        blocking.extend(f"{name}: {m}" for m in bad)
-        if test is not None and not test["ok"]:
-            blocking.append(f"{name}: tests failed ({test['note']})")
-        for sev, m in issues:
-            if sev == SEVERITY_WARNING:
-                print(f"  warning: {m}")
-        if test is not None:
-            print(f"  tests: {test['note']}")
-    for line in blocking:
-        print(f"  BLOCKING: {line}")
-    return blocking
 
 
 def main():
@@ -356,15 +324,20 @@ def main():
     package_results = run_package_phase(skill_dirs, lint_results, budget_index)
     test_results = run_test_phase(skill_dirs)
 
-    print_summary(skill_dirs, lint_results, budget_results, package_results, deferred_gap_issues, readme_issues,
+    plugin_dirs = discover_plugins(root)
+    for plugin_dir in plugin_dirs:
+        lint_results[f"plugins/{plugin_dir.name}"] = lint_plugin(plugin_dir, root)
+    test_results.update({f"plugins/{name}": result for name, result in run_test_phase(plugin_dirs).items()})
+    names = [d.name for d in skill_dirs] + [f"plugins/{d.name}" for d in plugin_dirs]
+
+    print_summary(names, lint_results, budget_results, package_results, deferred_gap_issues, readme_issues,
                   test_results)
     for name, result in sorted(test_results.items()):
         print(f"\nTests, {name}: {result['note']}")
-    plugin_blocking = print_plugin_summary(run_plugin_phase(root))
 
     has_error = any(
         severity in (SEVERITY_ERROR, SEVERITY_CRITICAL) for issues in lint_results.values() for severity, _ in issues
-    ) or any(not r["ok"] for r in test_results.values()) or bool(plugin_blocking)
+    ) or any(not r["ok"] for r in test_results.values())
     return 1 if has_error else 0
 
 
