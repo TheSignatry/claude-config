@@ -651,12 +651,13 @@ use('db').then(found => {
   });
   current().catch(() => {});  // claim meta/render if this is the newest render
   if (Object.keys(AUTO).length === 0) return;
-  const missing = why => {
-    jiraMissing = ` Apply in Jira is off: ${why}. Approve here and Claude makes the changes, or ask Claude to check the connector name with setup.`;
+  const missing = (why, check = 'the connector name with setup') => {
+    jiraMissing = ` Apply in Jira is off: ${why}. Approve here and Claude makes the changes, or ask Claude to check ${check}.`;
     paintAll();
   };
   use('mcp').then(async found => {
-    if (!found) return;  // this view isn't granted connectors; the chat still works
+    // Some views aren't granted connectors at all; a page whose declaration lost them looks the same.
+    if (!found) return missing('this page may not have access to your connectors here', "the page's declaration");
     const listed = await found.listTools(DATA.server);
     if (listed.servers.some(s => s.server === DATA.server)) enableJira(found);
     else missing(`no connector named "${DATA.server}" was found`);

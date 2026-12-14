@@ -437,4 +437,17 @@ for (const [name, servers, words] of [
   check('a found connector says nothing about being off', () => assert.doesNotMatch(t.ids.dbnote.textContent, /is off/));
 }
 
+{
+  const t = await run(setup({items: one, auto: {1: spec()}, jira: null}));
+  check('a page without connector access says so', () => {
+    assert.match(t.ids.dbnote.textContent, /Apply in Jira is off: this page may not have access to your connectors here/);
+    assert.match(t.ids.dbnote.textContent, /check the page's declaration/);
+  });
+}
+
+{
+  const t = await run(setup({items: one, auto: {}, jira: null}));
+  check('a page with nothing to apply says nothing about access', () => assert.doesNotMatch(t.ids.dbnote.textContent, /is off/));
+}
+
 console.log(`${passed} page checks passed`);
