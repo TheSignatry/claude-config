@@ -1,6 +1,6 @@
 ---
 name: jira-pr-sync
-description: "Bring Jira tickets up to date with recent GitHub pull requests. Finds PRs opened, merged, or closed in the user's repos (default: last 14 days), matches each to its ticket by the key in the PR title or branch, and drafts a short comment per new PR event plus a forward status move, queued for approval like every Jira update; the user posts comments by hand. Safe to re-run: events already noted on a ticket are skipped. Use when the user asks to update, sync, or catch up Jira with their PRs, says their tickets are stale or behind, asks which tickets need a status change after a merge or release, or wants PR links posted to tickets, even if they don't say 'sync'."
+description: "Bring Jira tickets up to date with recent GitHub pull requests. Finds PRs opened, merged, or closed in the user's repos (default: last 14 days), matches each to its ticket by the key in the PR title or branch, and drafts a short comment per new PR event plus a forward status move, queued on the Jira update queue page, where the user decides and finishes each row: they post comments by hand, and the page checks each post and makes the status move. Claude writes nothing to Jira and asks for no approval in chat. Safe to re-run: events already noted on a ticket are skipped. Use when the user asks to update, sync, or catch up Jira with their PRs, says their tickets are stale or behind, asks which tickets need a status change after a merge or release, or wants PR links posted to tickets, even if they don't say 'sync'."
 argument-hint: "[--since YYYY-MM-DD | --days N] [--all] [--dry-run] [REPO ...]"
 ---
 
@@ -20,14 +20,14 @@ Make each Jira ticket say what its pull requests have done: a comment for every 
 /jira-workflow:jira-pr-sync --since 2026-11-01
 /jira-workflow:jira-pr-sync example-api example-web  # only these repos (directory names under repos_root)
 /jira-workflow:jira-pr-sync --all                   # also show other people's PRs on other people's tickets
-/jira-workflow:jira-pr-sync --dry-run               # preview only; do not ask to apply
+/jira-workflow:jira-pr-sync --dry-run               # preview only; queue nothing
 ```
 
 If invoked with `--help` or `-h` alone, print the Usage block and stop.
 
 ## Rules
 
-1. **Claude never posts comments; the user posts them by hand.** Comments and transitions are visible to the whole team (IT14 Policy 1: a person reviews AI output before it goes out). Transitions are made only after the user approves the row and says its comment is posted, by Claude or, on rows that qualify, by the queue page itself when the user confirms it there. `--dry-run` stops at the preview.
+1. **Claude only queues; the user decides and finishes every row on the queue page.** Comments and transitions are visible to the whole team (IT14 Policy 1: a person reviews AI output before it goes out). The user posts each comment by hand; the page then checks it is on the ticket and makes the transition on the user's click. Claude never posts a comment, makes a transition, or asks for an approval in chat. `--dry-run` stops at the preview.
 2. **Read-only toward GitHub and git.** `gh` reads only. No comments, labels, or edits on PRs, and no git operations in the repos.
 3. **Status only moves forward** along the project's `flow` in the settings file. A ticket whose status is not in its `flow` (Blocked, Canceled, ARCHIVED, Template) or is in the Done category never changes status; it can still get a comment. Never pick a transition the ticket's workflow doesn't offer.
 4. **State only what the PR shows.** A comment names the PR, its event, the branch, and what the PR says it changes. No claims about testing, deploys, or outcomes the PR doesn't state, and no invented figures.
@@ -98,7 +98,7 @@ Work this out from the PRs' current state, even when every event is already reco
 
 `done` is unflagged only when the ticket is in `linked_keys` of a PR merged into the release branch of a **configured** repo. In an unconfigured repo, `main` is a guess, so flag it. From `release_keys`, always flag it.
 
-Propose a move only when it goes forward along the project's `flow` (rule 3). For each proposed move, look up the ticket's transitions with `listJiraIssueTransitions` (not a primary tool: find it with `discover` and run it through `executeRead`). Pick the transition whose **target status** is the proposed one. If none leads there, flag the row ("no transition to Review from Blocked").
+Propose a move only when it goes forward along the project's `flow` (rule 3). For each proposed move, look up the ticket's transitions with `listJiraIssueTransitions` (not a primary tool: find it with `discover` and run it through `executeRead`). Pick the transition whose **target status** is the proposed one. If none leads there, queue the comment alone and say in the report that the move can't be made from the queue ("no transition to Review from Blocked").
 
 ### Comments: one per ticket per run
 
@@ -109,7 +109,7 @@ List the ticket's comments with `listJiraIssueComments`, newest first (`orderBy:
 
 Skip recorded events. That's what makes re-runs safe.
 
-A ticket whose pr-sync row is `approved` in the queue (`../jira-ticket-flow/scripts/jira_queue.py list --state approved`) is waiting for the user to post its comment. Give it no new row this run: list it under "Waiting for you to post" in the preview. Its newer events are picked up on the first run after that comment is posted.
+A ticket whose pr-sync row the user has already approved on the queue page is waiting for them to post its comment. The queue keeps that row (`prepare` reports it as `kept_decided`) and doesn't add another: list it under "Waiting for you to post" in the report. Its newer events are picked up on the first run after that comment is posted.
 
 Fold the ticket's remaining events into one comment, one line each, ordered by `at`:
 
@@ -135,16 +135,14 @@ Show one numbered table:
 
 Below it:
 
-- **Flagged rows** are excluded unless the user names them. A row is flagged when it comes from a default ticket or `release_keys`, proposes `done` in an unconfigured repo, has no usable transition, or the ticket is assigned to someone else. The user keeps their own PR in scope, but someone else's ticket is theirs to update.
+- **Flagged rows** are queued with their flag, which the page shows beside the row; "Approve all unflagged" skips them, and the user can approve the comment alone there. A row is flagged when it comes from a default ticket or `release_keys`, or proposes `done` in an unconfigured repo. A row on a ticket assigned to someone else is queued with `others_ticket: true` and no status move: the user keeps their own PR in scope, but someone else's ticket is theirs to update.
 - **Unlinked PRs by the user**: title, URL, and any `body_keys`. Other people's unlinked PRs are a count only.
 - **Already up to date**: the tickets whose events are all recorded and whose status already matches.
 - **Config gaps**: from `unconfigured_repos`, with an offer to add them through setup.
 - The full text of each proposed comment, under its row number.
 
-With `--dry-run`, stop here. Otherwise queue every row in the shared Jira update queue, so the queue page shows it next to the other pending updates. Read `../jira-ticket-flow/references/queue.md` and follow its steps 0 to 2 (step 0 first applies any decisions already made on the queue page), with `source: "pr-sync"`, `moment: "pr"`, and the row's flags. Renumber the table's `#` column with the queue numbers it prints, and give the queue page's url. Then ask once: approve all unflagged rows, a list of row numbers, or none, here or on the queue page. The user may edit a row's wording or status in their reply; apply what they say.
+With `--dry-run`, stop here. Otherwise queue every row in the shared Jira update queue, so the queue page shows it next to the other pending updates. Read `../jira-ticket-flow/references/queue.md` and follow its "Queue" steps, with `source: "pr-sync"`, `moment: "pr"`, the row's flags, and `others_ticket`. Renumber the table's `#` column with the queue numbers it prints, and give the queue page's url. Don't ask for approval: the user decides on the page.
 
-## Step 5: Hand over the comments, then apply
+## Step 5: Report
 
-Follow `queue.md` step 0 (for decisions made on the page, including transitions the page already made) and steps 4 to 6. The `transitionId` is looked up again when the transition is made, not reused from Step 3. If a call fails after one corrected retry, record the failure and move on.
-
-Report in a short table: ticket, what was done (comment handed over or confirmed, status from → to), and any failure with its error. End with one line on what was skipped (out of scope, already recorded, waiting for you to post, unlinked, flagged) and any config fix worth making.
+Report in a short table: ticket, what was queued (queue number, comment, status from → to), and anything `prepare` kept as already approved. End with one line on what was skipped (out of scope, already recorded, waiting for you to post, unlinked, a move with no transition) and any config fix worth making. What the page finishes is recorded later, through "Waiting and finished rows" in `../jira-ticket-flow/references/queue.md`.

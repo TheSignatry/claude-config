@@ -12,7 +12,7 @@ Options we see: (optional) the likely answers and what each would mean.
 Drafted with AI assistance (Claude Code) and reviewed by {name}.
 ```
 
-Write `@Full Name` as plain text; step 4 of `references/queue.md` tells the user how to turn it into a real mention.
+Write `@Full Name` as plain text. When pasting it into Jira, the user deletes it and types `@` to pick the person from Jira's list, or they won't be notified.
 
 ## Decision
 

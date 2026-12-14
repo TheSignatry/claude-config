@@ -1,15 +1,13 @@
-"""Tests for jira_queue.py: which rows the page may apply in Jira (auto_spec), how page
-decisions are read and applied to the queue (read_decisions, apply_decisions), how drafts
-are queued (add), and what the page carries (render); and for settings.py, the loader
-both skills use.
+"""Tests for jira_queue.py (draft checks, the db writes prepare prints, status, render, and
+its error exits) and for settings.py, the loader both skills use.
 
 Run from the repo root:
     python3 -m unittest discover -s plugins/jira-workflow/tests
 All data here is synthetic.
 """
 
-import copy
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -20,402 +18,242 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "skills" / "jira-ticket-flow" / "scripts"))
-import jira_queue as q  # noqa: E402
+import jira_queue as jq  # noqa: E402
 import settings  # noqa: E402
 
 FIXTURE = HERE / "fixtures" / "settings.json"
 CONFIG = settings.load(FIXTURE)
+SCRIPT = Path(jq.__file__)
 
 
-def item(**over):
-    base = {"id": 1, "ticket": "PROJ-123", "title": "t", "repo": "example-api", "source": "ticket-flow",
-            "moment": "start", "status_from": "To Do", "status_to": "In Progress", "comment": "",
-            "new_ticket": None, "fields": None, "base": None, "flags": [], "plan": None,
-            "state": "pending", "created": "2026-12-11T10:00:00-05:00", "updated": "2026-12-11T10:00:00-05:00",
-            "result": ""}
-    base.update(over)
+def draft(**kw):
+    base = {"ticket": "PROJ-1", "title": "A ticket", "repo": "repo", "source": "ticket-flow", "moment": "start",
+            "comment": "Work started in repo on branch tt1-x."}
+    base.update(kw)
     return base
 
 
-class AutoSpec(unittest.TestCase):
-    def test_status_move_along_the_flow(self):
-        spec = q.auto_spec(item(), CONFIG)
-        self.assertEqual(spec["key"], "PROJ-123")
-        self.assertEqual(spec["status_to"], "In Progress")
-
-    def test_flagged_row_is_left_to_claude(self):
-        self.assertIsNone(q.auto_spec(item(flags=["assigned to someone else"]), CONFIG))
-
-    def test_unconfigured_project_is_left_to_claude(self):
-        self.assertIsNone(q.auto_spec(item(ticket="OTHER-5"), CONFIG))
-
-    def test_status_outside_the_flow_is_left_to_claude(self):
-        self.assertIsNone(q.auto_spec(item(status_to="Blocked"), CONFIG))
-
-    def test_label_edit_needs_no_base(self):
-        spec = q.auto_spec(item(status_to=None, fields={"labels": ["api"]}), CONFIG)
-        self.assertEqual(spec["fields"], {"set": {"labels": ["api"]}, "base": {}})
-
-    def test_description_edit_without_base_is_left_to_claude(self):
-        self.assertIsNone(q.auto_spec(item(status_to=None, fields={"description": "new"}), CONFIG))
-
-    def test_description_edit_with_base(self):
-        spec = q.auto_spec(item(status_to=None, fields={"description": "new"}, base={"description": "old"}), CONFIG)
-        self.assertEqual(spec["fields"]["base"], {"description": "old"})
-
-    def test_field_outside_the_page_list_is_left_to_claude(self):
-        self.assertIsNone(q.auto_spec(item(status_to=None, fields={"priority": "High"}, base={"priority": "Low"}), CONFIG))
-
-    def test_assignee_must_be_an_account_object(self):
-        self.assertIsNone(q.auto_spec(item(status_to=None, fields={"assignee": "someone"}, base={"assignee": None}), CONFIG))
-        spec = q.auto_spec(item(status_to=None, fields={"assignee": {"accountId": "acc-1"}}, base={"assignee": None}), CONFIG)
-        self.assertIsNotNone(spec)
-
-    def test_new_ticket_in_the_strict_shape(self):
-        ticket = {"project": "PROJ", "type": "Task", "summary": "s", "description": "d", "labels": ["web"],
-                  "parent": "PROJ-1", "links": []}
-        spec = q.auto_spec(item(ticket="NEW-1", status_to=None, new_ticket=ticket), CONFIG)
-        self.assertEqual(spec["new_ticket"]["summary"], "s")
-
-    def test_new_ticket_with_links_is_left_to_claude(self):
-        ticket = {"project": "PROJ", "type": "Task", "summary": "s", "description": "d",
-                  "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-140"}]}
-        self.assertIsNone(q.auto_spec(item(ticket="NEW-1", status_to=None, new_ticket=ticket), CONFIG))
-
-    def test_new_ticket_with_a_comment_is_left_to_claude(self):
-        ticket = {"project": "PROJ", "type": "Task", "summary": "s", "description": "d"}
-        self.assertIsNone(q.auto_spec(item(ticket="NEW-1", status_to=None, new_ticket=ticket, comment="c"), CONFIG))
-
-    def test_new_ticket_in_an_unconfigured_project_is_left_to_claude(self):
-        ticket = {"project": "OTHER", "type": "Task", "summary": "s", "description": "d"}
-        self.assertIsNone(q.auto_spec(item(ticket="NEW-1", status_to=None, new_ticket=ticket), CONFIG))
+def doc(id_, data, version=1):
+    return {"id": str(id_), "data": data, "version": version}
 
 
-QUEUE = {"next_id": 4, "items": [
-    item(id=1, ticket="PROJ-1", state="rejected", comment="x"),
-    item(id=2, ticket="PROJ-2", updated="2026-12-11T11:00:00-05:00"),
-    item(id=3, ticket="PROJ-3", state="posted", comment="y", result="r"),
-]}
+def empty_db(**kw):
+    db = {"rows": {}, "choices": {}, "meta": {}}
+    for name, docs in kw.items():
+        db[name] = {d["id"]: {"data": d["data"], "version": d["version"]} for d in docs}
+    return db
 
 
-class ApplyDecisions(unittest.TestCase):
-    def run_apply(self, decisions):
-        queue = copy.deepcopy(QUEUE)
-        return queue, q.apply_decisions(queue, decisions)
+class Check(unittest.TestCase):
+    def refused(self, d, words):
+        with self.assertRaises(jq.Refused) as ctx:
+            jq.check(d, CONFIG)
+        self.assertIn(words, str(ctx.exception))
 
-    def test_output_keys_are_stable(self):
-        _, report = self.run_apply([])
-        self.assertEqual(set(report), {"applied", "edited", "ready", "claimed_posted", "done", "interrupted", "stale"})
+    def test_plain_comment_passes(self):
+        out = jq.check(draft(), CONFIG)
+        self.assertEqual(out["comment"], "Work started in repo on branch tt1-x.")
+        self.assertFalse(out["others_ticket"])
 
-    def test_reject_already_recorded_is_not_stale(self):
-        _, report = self.run_apply([{"id": 1, "action": "reject", "item_updated": "older"}])
-        self.assertEqual(report["stale"], [])
-        self.assertEqual(report["applied"], [])
+    def test_comment_on_unconfigured_project_passes(self):
+        jq.check(draft(ticket="ABC-9"), CONFIG)
 
-    def test_stale_done_is_recorded_with_a_note(self):
-        queue, report = self.run_apply([{"id": 2, "action": "done", "item_updated": "older",
-                                         "result": "https://example/PROJ-2", "notes": []}])
-        row = next(i for i in queue["items"] if i["id"] == 2)
-        self.assertEqual(row["state"], "posted")
-        self.assertEqual(report["stale"], [])
-        self.assertTrue(report["done"][0]["notes"][-1].startswith("the draft changed"))
+    def test_move_on_unconfigured_project_refused(self):
+        self.refused(draft(ticket="ABC-9", status_to="Done"), "only a comment")
 
-    def test_current_done_is_recorded(self):
-        _, report = self.run_apply([{"id": 2, "action": "done", "item_updated": QUEUE["items"][1]["updated"],
-                                     "result": "https://example/2", "notes": ["n"]}])
-        self.assertEqual(report["done"], [{"id": 2, "result": "https://example/2", "notes": ["n"]}])
+    def test_move_outside_flow_refused(self):
+        self.refused(draft(status_to="Blocked"), "isn't in PROJ's flow")
 
-    def test_done_on_a_failed_row_is_recorded_and_keeps_the_failure(self):
-        queue = copy.deepcopy(QUEUE)
-        row = queue["items"][1]
-        row.update(state="failed", result="transition refused")
-        report = q.apply_decisions(queue, [{"id": 2, "action": "done", "item_updated": row["updated"],
-                                            "result": "https://example/PROJ-2", "notes": []}])
-        self.assertEqual(row["state"], "posted")
-        self.assertEqual(len(report["done"][0]["notes"]), 1)
-        self.assertIn("transition refused", report["done"][0]["notes"][0])
+    def test_someone_elses_ticket_gets_comment_only(self):
+        jq.check(draft(others_ticket=True), CONFIG)
+        self.refused(draft(others_ticket=True, status_to="Review"), "someone else's ticket")
+        self.refused(draft(others_ticket=True, fields={"labels": ["x"]}), "someone else's ticket")
 
-    def test_done_on_a_rejected_row_says_to_undo_it_if_unmeant(self):
-        queue = copy.deepcopy(QUEUE)
-        report = q.apply_decisions(queue, [{"id": 1, "action": "done", "item_updated": QUEUE["items"][0]["updated"],
-                                            "result": "https://example/PROJ-1", "notes": []}])
-        self.assertEqual(queue["items"][0]["state"], "posted")
-        self.assertEqual(len(report["done"][0]["notes"]), 1)
-        self.assertIn("rejected", report["done"][0]["notes"][0])
+    def test_field_rules(self):
+        self.refused(draft(fields={"priority": "High"}, base={"priority": "Low"}), "can't edit priority")
+        self.refused(draft(fields={"summary": "New"}), "needs its live value in base")
+        self.refused(draft(fields={"description": "New"}, base={"description": "<p>old</p>"}), "rich content")
+        self.refused(draft(fields={"assignee": "abc"}, base={"assignee": None}), "accountId")
+        out = jq.check(draft(fields={"labels": ["api"], "summary": "New"}, base={"summary": "Old", "extra": "x"}), CONFIG)
+        self.assertEqual(out["base"], {"summary": "Old"})
 
-    def test_done_on_a_rejected_row_with_a_new_draft_notes_both(self):
-        queue = copy.deepcopy(QUEUE)
-        report = q.apply_decisions(queue, [{"id": 1, "action": "done", "item_updated": "older",
-                                            "result": "https://example/PROJ-1", "notes": ["n"]}])
-        notes = report["done"][0]["notes"]
-        self.assertEqual(notes[0], "n")
-        self.assertIn("rejected", notes[1])
-        self.assertTrue(notes[2].startswith("the draft changed"))
+    def test_new_ticket_rules(self):
+        nt = {"project": "PROJ", "type": "Task", "summary": "S", "description": "D",
+              "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-5"}]}
+        jq.check(draft(ticket="NEW-1", comment=None, new_ticket=nt), CONFIG)
+        self.refused(draft(ticket="PROJ-1", comment=None, new_ticket=nt), "NEW-n")
+        self.refused(draft(ticket="NEW-1", new_ticket=nt), "carries no comment")
+        self.refused(draft(ticket="NEW-1", comment=None, new_ticket={**nt, "project": "ABC"}), "isn't in the settings")
+        bad = {**nt, "links": [{"type": "Blocks", "inward": "PROJ-2", "outward": "PROJ-5"}]}
+        self.refused(draft(ticket="NEW-1", comment=None, new_ticket=bad), "one end of each link")
+        chained = {**nt, "links": [{"type": "Blocks", "inward": "NEW", "outward": "NEW-2"}]}
+        jq.check(draft(ticket="NEW-1", comment=None, new_ticket=chained), CONFIG)
 
-    def test_done_on_a_pruned_row_is_stale(self):
-        _, report = self.run_apply([{"id": 42, "action": "done", "item_updated": "x", "result": "r", "notes": []}])
-        self.assertEqual(report["stale"], [{"id": 42, "reason": "no such item in the queue"}])
-
-    def test_done_on_a_posted_row_is_skipped(self):
-        _, report = self.run_apply([{"id": 3, "action": "done", "item_updated": "x", "result": "r", "notes": []}])
-        self.assertEqual(report["done"], [])
-        self.assertEqual(report["stale"], [])
-
-    def test_reject_of_the_current_draft_applies(self):
-        _, report = self.run_apply([{"id": 2, "action": "reject", "item_updated": QUEUE["items"][1]["updated"]}])
-        self.assertEqual(report["applied"], [{"id": 2, "state": "rejected"}])
-
-    def test_malformed_decision_is_stale(self):
-        _, report = self.run_apply([{"id": "2", "action": "approve"}])
-        self.assertEqual(report["stale"], [{"id": None, "reason": "malformed decision"}])
+    def test_unknown_key_refused(self):
+        self.refused(draft(colour="red"), "unknown keys")
 
 
-class Add(unittest.TestCase):
-    def test_pending_draft_with_the_same_key_is_replaced_in_place(self):
-        queue = {"next_id": 1, "items": []}
-        draft = {"ticket": "PROJ-5", "source": "ticket-flow", "moment": "start", "status_to": "In Progress"}
-        first, _ = q.add(queue, [draft])
-        second, _ = q.add(queue, [dict(draft, comment="new text")])
-        self.assertEqual(first, second)
-        self.assertEqual(len(queue["items"]), 1)
+class Prepare(unittest.TestCase):
+    def ops(self, db, *drafts):
+        checked = [jq.check(d, CONFIG) for d in drafts]
+        return jq.prepare(db, checked, CONFIG)
 
-    def test_approved_draft_is_kept(self):
-        queue = {"next_id": 1, "items": []}
-        draft = {"ticket": "PROJ-5", "source": "ticket-flow", "moment": "start", "comment": "c"}
-        ids, _ = q.add(queue, [draft])
-        queue["items"][0]["state"] = "approved"
-        _, kept = q.add(queue, [dict(draft, comment="other")])
-        self.assertEqual(kept, ids)
-        self.assertEqual(queue["items"][0]["comment"], "c")
+    def test_new_rows_take_the_next_numbers(self):
+        db = empty_db(meta=[doc("next", {"value": 115}, 4)])
+        ops, report = self.ops(db, draft(), draft(moment="plan"))
+        self.assertEqual(report["queued"], [115, 116])
+        paths = [o["path"] for o in ops]
+        self.assertEqual(paths, ["rows/115", "drafts/115", "rows/116", "drafts/116", "meta/next", "meta/config"])
+        nxt = ops[4]
+        self.assertEqual((nxt["data"], nxt["ifVersion"]), ({"value": 117}, 4))
+        self.assertNotIn("ifVersion", ops[0])
+        self.assertEqual(ops[0]["data"]["draft_version"], 1)
+        self.assertNotIn("comment", ops[0]["data"])  # the index stays small
+        self.assertEqual(ops[1]["data"]["comment"], "Work started in repo on branch tt1-x.")
 
+    def test_pending_row_is_replaced_in_place(self):
+        row = {"id": 7, "ticket": "PROJ-1", "source": "ticket-flow", "moment": "start", "drafted": "d1",
+               "draft_version": 2, "body_hash": "old", "logged": False}
+        db = empty_db(rows=[doc(7, row, 3)], meta=[doc("next", {"value": 8}, 1)])
+        ops, report = self.ops(db, draft(comment="New words."))
+        self.assertEqual(report["replaced"], [7])
+        by = {o["path"]: o for o in ops}
+        self.assertEqual(by["rows/7"]["ifVersion"], 3)
+        self.assertEqual(by["rows/7"]["data"]["draft_version"], 3)
+        self.assertEqual(by["drafts/7"]["ifVersion"], 2)
+        self.assertNotIn("meta/next", by)
 
-class DraftStamp(unittest.TestCase):
-    """A page decision stays good across state changes; only a new draft makes it stale."""
+    def test_same_draft_again_changes_nothing(self):
+        checked = jq.check(draft(), CONFIG)
+        body = {k: checked[k] for k in ("status_from", "status_to", "comment", "new_ticket", "fields", "base",
+                                        "flags", "others_ticket")}
+        row = {"id": 7, "ticket": "PROJ-1", "title": "A ticket", "repo": "repo", "source": "ticket-flow",
+               "moment": "start", "plan": "", "drafted": "d1", "draft_version": 1,
+               "body_hash": jq.body_hash(body), "logged": False}
+        cfg = jq.page_config(CONFIG)
+        db = empty_db(rows=[doc(7, row)], meta=[doc("config", cfg)])
+        ops, report = jq.prepare(db, [checked], CONFIG)
+        self.assertEqual(ops, [])
+        self.assertEqual(report["unchanged"], [7])
 
-    def queued(self, **draft):
-        queue = {"next_id": 1, "items": []}
-        q.add(queue, [dict({"ticket": "PROJ-5", "source": "ticket-flow", "moment": "start", "comment": "c"}, **draft)])
-        return queue, queue["items"][0]
+    def test_approved_row_is_kept(self):
+        row = {"id": 7, "ticket": "PROJ-1", "source": "ticket-flow", "moment": "start", "drafted": "d1",
+               "draft_version": 1, "logged": False}
+        db = empty_db(rows=[doc(7, row)], choices=[doc(7, {"id": 7, "action": "approve", "item_updated": "d1"})])
+        ops, report = self.ops(db, draft(comment="Other words."))
+        self.assertEqual(report["kept_decided"], [7])
+        self.assertFalse([o for o in ops if o["path"].startswith(("rows/", "drafts/"))])
 
-    def test_a_plain_set_keeps_page_decisions_good(self):
-        queue, row = self.queued()
-        stamp = row["drafted"]
-        q.set_state(queue, [row["id"]], "approved", "", None)
-        self.assertEqual(row["drafted"], stamp)
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "item_updated": stamp}])
-        self.assertEqual(report["claimed_posted"], [row["id"]])
+    def test_stale_decision_does_not_keep_the_row(self):
+        row = {"id": 7, "ticket": "PROJ-1", "source": "ticket-flow", "moment": "start", "drafted": "d2",
+               "draft_version": 1, "logged": False}
+        db = empty_db(rows=[doc(7, row)], choices=[doc(7, {"id": 7, "action": "approve", "item_updated": "d1"})])
+        _, report = self.ops(db, draft(comment="Other words."))
+        self.assertEqual(report["replaced"], [7])
 
-    def test_new_wording_makes_page_decisions_stale(self):
-        queue, row = self.queued()
-        stamp = row["drafted"]
-        with mock.patch.object(q, "now", return_value="2099-01-01T00:00:00+00:00"):
-            q.set_state(queue, [row["id"]], "approved", "", "new words")
-        self.assertNotEqual(row["drafted"], stamp)
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "item_updated": stamp}])
-        self.assertEqual(report["stale"][0]["reason"], "the draft changed after this decision")
+    def test_closed_row_gets_a_new_one(self):
+        row = {"id": 7, "ticket": "PROJ-1", "source": "ticket-flow", "moment": "start", "drafted": "d1",
+               "draft_version": 1, "logged": False}
+        db = empty_db(rows=[doc(7, row)], choices=[doc(7, {"id": 7, "action": "done", "item_updated": "d1"})],
+                      meta=[doc("next", {"value": 8}, 1)])
+        _, report = self.ops(db, draft())
+        self.assertEqual(report["queued"], [8])
 
-    def test_the_same_draft_again_changes_nothing(self):
-        queue, row = self.queued()
-        before = dict(row)
-        q.add(queue, [{"ticket": "PROJ-5", "source": "ticket-flow", "moment": "start", "comment": "c"}])
-        self.assertEqual(row, before)
-
-    def test_decisions_already_true_are_skipped(self):
-        queue, row = self.queued()
-        q.set_state(queue, [row["id"]], "approved", "", None)
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "approve", "item_updated": row["drafted"]}])
-        self.assertEqual((report["applied"], report["stale"]), ([], []))
-        q.set_state(queue, [row["id"]], "posted", "https://example/5", None)
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "item_updated": row["drafted"]}])
-        self.assertEqual((report["claimed_posted"], report["stale"]), ([], []))
-
-    def test_new_wording_for_an_approved_row_is_reported_as_edited(self):
-        queue, row = self.queued()
-        q.set_state(queue, [row["id"]], "approved", "", None)
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "approve", "comment": "better",
-                                            "item_updated": row["drafted"]}])
-        self.assertEqual(report["edited"], [{"id": row["id"], "comment": "better"}])
-
-    def test_done_made_before_a_plain_set_has_no_note(self):
-        queue, row = self.queued()
-        stamp = row["drafted"]
-        q.set_state(queue, [row["id"]], "approved", "", None)
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "done", "item_updated": stamp,
-                                            "result": "https://example/5", "notes": []}])
-        self.assertEqual(report["done"], [{"id": row["id"], "result": "https://example/5", "notes": []}])
-
-    def test_rows_from_before_the_stamp_get_one_on_load(self):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, folder)
-        path = Path(folder) / "queue.json"
-        path.write_text(json.dumps({"next_id": 2, "items": [{"id": 1, "updated": "2026-12-01T00:00:00+00:00"}]}))
-        with mock.patch.object(q, "QUEUE", path):
-            self.assertEqual(q.load()["items"][0]["drafted"], "2026-12-01T00:00:00+00:00")
+    def test_config_written_only_when_changed(self):
+        cfg = jq.page_config(CONFIG)
+        ops, _ = self.ops(empty_db(meta=[doc("config", cfg, 5), doc("next", {"value": 1}, 1)]), draft())
+        self.assertNotIn("meta/config", [o["path"] for o in ops])
+        stale = {**cfg, "hash": "old"}
+        ops, _ = self.ops(empty_db(meta=[doc("config", stale, 5), doc("next", {"value": 1}, 1)]), draft())
+        self.assertEqual([o for o in ops if o["path"] == "meta/config"][0]["ifVersion"], 5)
 
 
-class PickupPaths(unittest.TestCase):
-    """How each kind of page decision comes back from apply_decisions."""
-
-    def queued(self, **draft):
-        queue = {"next_id": 1, "items": []}
-        q.add(queue, [dict({"ticket": "PROJ-5", "source": "ticket-flow", "moment": "start"}, **draft)])
-        return queue, queue["items"][0]
-
-    def test_approved_and_posted_on_the_page(self):
-        queue, row = self.queued(comment="c")
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "approved": True,
-                                            "item_updated": row["drafted"]}])
-        self.assertEqual(report["claimed_posted"], [row["id"]])
-        self.assertEqual(row["state"], "approved")
-
-    def test_posted_without_approval_on_a_pending_row_is_stale(self):
-        queue, row = self.queued(comment="c")
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "item_updated": row["drafted"]}])
-        self.assertEqual(report["stale"], [{"id": row["id"], "reason": "item is pending"}])
-
-    def test_applying_comes_back_interrupted(self):
-        queue, row = self.queued(status_to="In Progress")
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "applying", "item_updated": row["drafted"]}])
-        self.assertEqual(report["interrupted"], [{"id": row["id"]}])
-        self.assertEqual(row["state"], "pending")
-
-    def test_applying_keeps_the_new_ticket_key_after_claude_changed_the_row(self):
-        queue, row = self.queued(new_ticket={"project": "PROJ", "type": "Task", "summary": "s", "description": "d"})
-        drafted = row["drafted"]
-        q.set_state(queue, [row["id"]], "rejected", "", None)
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "applying", "item_updated": drafted,
-                                            "created_key": "PROJ-500"}])
-        self.assertEqual(report["interrupted"], [{"id": row["id"], "created_key": "PROJ-500"}])
-        self.assertEqual(report["stale"], [])
-        self.assertEqual(row["state"], "rejected")
-
-    def test_a_key_outside_the_rows_project_comes_back_unverified(self):
-        other = {"project": "OTHER", "type": "Task", "summary": "s", "description": "d"}
-        drafts = {"another project": {"new_ticket": other},
-                  "no new ticket": {"status_to": "In Progress"},
-                  "a new ticket that isn't an object": {"new_ticket": "PROJ"}}
-        for name, draft in drafts.items():
-            with self.subTest(name):
-                queue, row = self.queued(**draft)
-                report = q.apply_decisions(queue, [{"id": row["id"], "action": "applying",
-                                                    "item_updated": row["drafted"], "created_key": "PROJ-500"}])
-                entry = report["interrupted"][0]
-                self.assertEqual(entry["unverified_key"], "PROJ-500")
-                self.assertNotIn("created_key", entry)
-                self.assertIn("check it in Jira", entry["note"])
-
-    def test_something_that_isnt_a_ticket_key_is_dropped_unrepeated(self):
-        queue, row = self.queued(new_ticket={"project": "PROJ", "type": "Task", "summary": "s", "description": "d"})
-        for junk in ["PROJ-500</b>", 500, ["PROJ-500"]]:
-            with self.subTest(junk=junk):
-                report = q.apply_decisions(queue, [{"id": row["id"], "action": "applying",
-                                                    "item_updated": row["drafted"], "created_key": junk}])
-                entry = report["interrupted"][0]
-                self.assertEqual(set(entry), {"id", "note"})
-                self.assertNotIn("500", entry["note"])
-
-    def test_approving_a_row_with_no_comment_makes_it_ready(self):
-        queue, row = self.queued(status_to="In Progress")
-        report = q.apply_decisions(queue, [{"id": row["id"], "action": "approve", "item_updated": row["drafted"]}])
-        self.assertEqual(report["ready"], [row["id"]])
-        self.assertEqual(row["state"], "pending")
-
-    def test_an_id_not_in_the_queue_is_stale(self):
-        queue, _ = self.queued(comment="c")
-        report = q.apply_decisions(queue, [{"id": 99, "action": "approve", "item_updated": "x"}])
-        self.assertEqual(report["stale"], [{"id": 99, "reason": "no such item in the queue"}])
-
-
-class ReadDecisions(unittest.TestCase):
-    def read(self, text):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "decisions.json"
-            path.write_text(text, encoding="utf-8")
-            return q.read_decisions(path)
-
-    def test_one_object_per_line_with_a_data_wrapper(self):
-        text = '{"path": "decisions/1", "data": {"id": 1, "action": "approve"}}\n\n{"id": 2, "action": "reject"}\n'
-        self.assertEqual(self.read(text), [{"id": 1, "action": "approve"}, {"id": 2, "action": "reject"}])
-
-    def test_a_json_array(self):
-        text = '[{"data": {"id": 1, "action": "approve"}}, "junk"]'
-        self.assertEqual(self.read(text), [{"id": 1, "action": "approve"}, "junk"])
-
-    def test_bad_json_names_the_file(self):
-        with self.assertRaises(q.QueueError) as caught:
-            self.read('{"id": 1,\n')
-        self.assertIn("could not read decisions from", str(caught.exception))
-        self.assertIn("decisions.json", str(caught.exception))
-
-
-class QueueErrors(unittest.TestCase):
-    def test_unknown_id_and_empty_draft_raise_queue_errors(self):
-        queue = {"next_id": 1, "items": []}
-        with self.assertRaises(q.QueueError):
-            q.set_state(queue, [5], "approved", "", None)
-        with self.assertRaises(q.QueueError):
-            q.add(queue, [{"ticket": "PROJ-1"}])
-
-    def test_page_asset_refuses_a_missing_file_and_a_closing_tag(self):
-        with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / "queue_page.js").write_text("const a = '</SCRIPT>';", encoding="utf-8")
-            with mock.patch.object(q, "ASSETS", Path(folder)):
-                with self.assertRaisesRegex(q.QueueError, "holds </script"):
-                    q.page_asset("queue_page.js")
-                with self.assertRaisesRegex(q.QueueError, "cannot render the queue page"):
-                    q.page_asset("queue_page.css")
+class Status(unittest.TestCase):
+    def test_open_to_log_and_prune(self):
+        rows = [doc(1, {"id": 1, "ticket": "PROJ-1", "drafted": "a", "draft_version": 1, "logged": False}, 2),
+                doc(2, {"id": 2, "ticket": "PROJ-2", "drafted": "b", "draft_version": 1, "logged": False}, 1),
+                doc(3, {"id": 3, "ticket": "PROJ-3", "drafted": "c", "draft_version": 2, "logged": True}, 4),
+                doc(4, {"id": 4, "ticket": "PROJ-4", "drafted": "d2", "draft_version": 1, "logged": False}, 1)]
+        choices = [doc(2, {"action": "done", "item_updated": "b", "at": "2026-12-14T10:00:00Z",
+                             "result": "https://x/browse/PROJ-2?focusedCommentId=5", "comment": "Edited."}, 3),
+                     doc(3, {"action": "reject", "item_updated": "c", "at": "2026-01-01T10:00:00Z"}, 2),
+                     doc(4, {"action": "done", "item_updated": "d1", "at": "2026-12-14T10:00:00Z"}, 1)]
+        report = jq.status(empty_db(rows=rows, choices=choices))
+        self.assertEqual([(r["id"], r["state"]) for r in report["open"]], [(1, "pending"), (4, "decide again")])
+        self.assertEqual([(r["id"], r["outcome"], r["comment"]) for r in report["to_log"]], [(2, "posted", "Edited.")])
+        self.assertEqual(report["log_ops"], [{"op": "update", "path": "rows/2", "data": {"logged": True}, "ifVersion": 1}])
+        self.assertEqual([(o["path"], o["ifVersion"]) for o in report["prune_ops"]],
+                         [("rows/3", 4), ("drafts/3", 2), ("choices/3", 2)])
 
 
 class CommandLine(unittest.TestCase):
-    """The script's own errors end it with their message, and leave queue.json as it was."""
+    """The script against a throwaway home folder holding the test settings."""
 
-    def run_script(self, *args, stdin=""):
+    def run_script(self, *args, stdin="", with_settings=True):
         home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, home)
-        queue_file = Path(home) / ".claude" / "state" / "jira-ticket-flow" / "queue.json"
-        queue_file.parent.mkdir(parents=True)
-        queue_file.write_text(json.dumps({"next_id": 1, "items": []}), encoding="utf-8")
-        before = queue_file.read_bytes()
-        result = subprocess.run([sys.executable, str(Path(q.__file__)), *args], input=stdin, capture_output=True,
-                                text=True, env={"HOME": home, "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
-        self.assertEqual(queue_file.read_bytes(), before)
-        return result
+        if with_settings:
+            target = Path(home) / ".claude" / "state" / "jira-ticket-flow" / "settings.json"
+            target.parent.mkdir(parents=True)
+            shutil.copy(FIXTURE, target)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True,
+                              env={"HOME": home, "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
+
+    def test_check_reports_refusals(self):
+        out = self.run_script("check", stdin=json.dumps([{"ticket": "PROJ-1", "comment": "x", "status_to": "Blocked"}]))
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("draft 1 (PROJ-1)", out.stderr)
 
     def test_bad_drafts_on_stdin_are_named(self):
-        result = self.run_script("add", stdin="[{")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("could not read the drafts from stdin", result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
+        out = self.run_script("check", stdin="[{")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("could not read the drafts from stdin", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
 
-    def test_an_unknown_number_is_named(self):
-        result = self.run_script("show", "999")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("no queue item numbered 999", result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
+    def test_unreadable_db_file_is_named(self):
+        out = self.run_script("status", "--db", "/no/such/file.json")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("could not read the db reads", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
 
+    def test_missing_settings_stop_check_but_not_status(self):
+        out = self.run_script("check", stdin="[]", with_settings=False)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("setup", out.stderr)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"rows": [], "choices": []}, f)
+        self.addCleanup(Path(f.name).unlink)
+        self.assertEqual(self.run_script("status", "--db", f.name, with_settings=False).returncode, 0)
 
-class Render(unittest.TestCase):
-    def page(self, **over):
-        row = item(id=7, comment="Done </script><b>here</b>", status_to=None, state="approved",
-                   drafted="2026-12-11T09:30:00-05:00", **over)
-        with mock.patch.object(q, "age_days", return_value=1):
-            return q.render({"next_id": 8, "items": [row]}, CONFIG, "20261211T000000000000-aaaa1111"), row
-
-    def test_cards_carry_the_draft_stamp(self):
-        page, row = self.page()
-        self.assertIn(f'data-updated="{q.draft_stamp(row)}"', page)
-        self.assertEqual(q.draft_stamp(row), "2026-12-11T09:30:00-05:00")
-
-    def test_comment_text_cannot_close_a_script_element(self):
-        page, _ = self.page()
-        self.assertNotIn("</script><b>", page)
+    def test_render_has_no_row_data_and_inlines_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self.run_script("render", "--out", tmp)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            page = (Path(tmp) / "index.html").read_text()
+        self.assertIn("render id:", out.stdout)
+        self.assertIn("onSnapshot", page)
+        self.assertIn(".only{", page)
         data = page.split('<script type="application/json" id="page-data">', 1)[1].split("</script>", 1)[0]
-        self.assertEqual(json.loads(data)["auto"]["7"]["comment"], "Done </script><b>here</b>")
+        self.assertEqual(set(json.loads(data)), {"render_id", "server"})
 
-    def test_empty_log_names_its_day_count(self):
-        page, _ = self.page()
-        self.assertIn(f"in the last {q.SHOW_CLOSED_DAYS} days.", page)
-        self.assertNotIn("{SHOW_CLOSED_DAYS}", page)
+    def test_render_has_every_id_the_page_script_uses(self):
+        page = jq.render("r1", "Atlassian MCP")
+        script = (SCRIPT.parent.parent / "assets" / "queue_page.js").read_text()
+        used = set(re.findall(r"\$\('([\w-]+)'\)", script)) | set(re.findall(r"getElementById\('([\w-]+)'\)", script))
+        self.assertTrue(used)
+        missing = sorted(i for i in used if f'id="{i}"' not in page)
+        self.assertEqual(missing, [], "ids the script uses but render() lacks")
+
+
+class PageAsset(unittest.TestCase):
+    def test_a_missing_file_and_a_closing_tag_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "queue_page.js").write_text("const a = '</SCRIPT>';", encoding="utf-8")
+            with mock.patch.object(jq, "ASSETS", Path(folder)):
+                with self.assertRaisesRegex(jq.QueueError, "holds </script"):
+                    jq.page_asset("queue_page.js")
+                with self.assertRaisesRegex(jq.QueueError, "cannot render the queue page"):
+                    jq.page_asset("queue_page.css")
 
 
 class Settings(unittest.TestCase):
@@ -501,8 +339,9 @@ class Settings(unittest.TestCase):
 
     def test_page_uses_the_configured_connector(self):
         config = dict(CONFIG, connector="Jira (Work)")
-        data = json.loads(q.page_data({"items": []}, config, {}, "r1"))
-        self.assertEqual(data["server"], "Jira (Work)")
+        data = jq.render("r1", "Jira (Work)").split('id="page-data">', 1)[1].split("</script>", 1)[0]
+        self.assertEqual(json.loads(data)["server"], "Jira (Work)")
+
 
 if __name__ == "__main__":
     unittest.main()

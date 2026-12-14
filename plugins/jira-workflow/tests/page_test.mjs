@@ -1,16 +1,17 @@
-// Drives the queue page script with a minimal DOM stand-in, a fake artifact db, and a fake
-// Atlassian connector that answers reads from canned tickets and records every write.
-// tests/test_page.py runs it; by hand, from the repo root:
-//   node plugins/jira-workflow/tests/page_test.mjs
+// Drives the queue page script (assets/queue_page.js) with a minimal DOM stand-in, a fake
+// artifact db with live snapshots, and a fake Atlassian connector that answers reads from
+// canned tickets and records every write. test_page.py runs it; by hand, from the plugin folder:
+//   node tests/page_test.mjs
 // All data here is synthetic.
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 
 const SCRIPT_PATH = process.argv[2] || new URL('../skills/jira-ticket-flow/assets/queue_page.js', import.meta.url);
+const OPS_PATH = process.env.QUEUE_OPS;  // db writes from jira_queue.py prepare, set by test_page.py
 const script = fs.readFileSync(SCRIPT_PATH, 'utf8');
 
 class El {
-  constructor(tag = 'div', attrs = {}) {
+  constructor(tag = 'div') {
     this.tagName = tag.toUpperCase();
     this.children = [];
     this.parentElement = null;
@@ -19,16 +20,15 @@ class El {
     this.dataset = {};
     this.className = '';
     this.disabled = false;
-    this._sel = new Map();
+    this.checked = false;
+    this.value = '';
+    this.attrs = {};
+    this.scrolled = 0;
     this._listeners = {};
-    const classes = new Set();
-    this.classList = {
-      toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
-      contains: c => classes.has(c),
-      add: c => classes.add(c),
-    };
-    Object.assign(this, attrs);
   }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  removeAttribute(name) { delete this.attrs[name]; }
+  scrollIntoView() { this.scrolled++; }
   appendChild(c) { return this.insertBefore(c, null); }
   insertBefore(c, ref) {
     if (c.parentElement) c.remove();
@@ -38,30 +38,39 @@ class El {
     return c;
   }
   replaceChildren(...kids) {
+    for (const k of this.children) k.parentElement = null;
     this.children = [];
     kids.forEach(k => this.appendChild(k));
   }
-  get firstChild() { return this.children[0] || null; }
   remove() {
     if (!this.parentElement) return;
     const p = this.parentElement;
     p.children.splice(p.children.indexOf(this), 1);
     this.parentElement = null;
   }
-  // Card parts are looked up by selector; each selector gets one stable stand-in child.
-  querySelector(sel) {
-    if (!this._sel.has(sel)) this._sel.set(sel, new El('div'));
-    return this._sel.get(sel);
-  }
-  querySelectorAll() { return []; }
   addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
-  click() { (this._listeners.click || []).forEach(fn => fn({})); }
+  fire(type) { (this._listeners[type] || []).forEach(fn => fn({})); }
+  // All text in this subtree, for assertions.
+  get allText() { return [this.textContent, ...this.children.map(c => c.allText)].join(' '); }
+  find(pred) {
+    if (pred(this)) return this;
+    for (const c of this.children) { const f = c.find(pred); if (f) return f; }
+    return null;
+  }
+  findAll(pred, out = []) {
+    if (pred(this)) out.push(this);
+    for (const c of this.children) c.findAll(pred, out);
+    return out;
+  }
 }
 
+// Every id the page script looks up; test_jira_queue.py checks render() has each one.
+const PAGE_IDS = ['to-post', 'review', 'dbnote', 'approve-all', 'done-note', 'n-post', 'n-pending', 'n-flagged', 'n-closed',
+  'go-post', 'go-review', 'go-flagged', 'go-closed', 'h-post', 'h-review', 'h-log', 'post-empty', 'review-empty', 'log', 'page-data'];
 const ME = 'acc-me';
+const CONFIG = {site: 's', base: 'https://x/browse/',
+  projects: {TT: {flow: ['To Do', 'In Progress', 'Review', 'Done']}}, hash: 'h'};
 
-// A fake connector. tickets: key -> {status, category, assignee, labels, description, comments};
-// search: nodes for searchJiraIssuesUsingJql. Every write is recorded in writes.
 function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP']} = {}) {
   const writes = [];
   const reads = {
@@ -69,423 +78,437 @@ function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP']} = {})
     getJiraIssue: ({issueIdOrKey}) => {
       const t = tickets[issueIdOrKey];
       return {fields: {status: {name: t.status, statusCategory: {key: t.category || 'indeterminate'}},
-                       assignee: t.assignee ? {accountId: t.assignee} : null,
-                       labels: t.labels || [], description: t.description ?? '', issuelinks: t.links || []}};
+        assignee: t.assignee ? {accountId: t.assignee} : null, labels: t.labels || [],
+        description: t.description ?? '', summary: t.summary ?? '', issuelinks: t.links || []}};
     },
     listJiraIssueComments: ({issueIdOrKey}) => ({comments: tickets[issueIdOrKey].comments || [], isLast: true}),
     searchJiraIssuesUsingJql: () => ({issues: {nodes: search}}),
   };
   return {
-    writes,
-    listTools: async () => {
-      if (servers === null) throw {code: 'server_not_connected'};
-      return {servers: servers.map(server => ({server}))};
-    },
+    writes, tickets,
+    // servers: the connector names the viewer has; null makes listTools fail.
+    listTools: async () => { if (!servers) throw new Error('no answer'); return {servers: servers.map(server => ({server}))}; },
     callTool: async (server, tool, input) => {
       if (reads[tool]) return {payload: reads[tool](input)};
       writes.push({tool, input});
-      if (tool === 'createJiraIssue') return {payload: {key: 'PROJ-500'}};
+      if (tool === 'createJiraIssue') { tickets['TT-500'] = {status: 'To Do', links: []}; return {payload: {key: 'TT-500'}}; }
+      if (tool === 'executeWrite' && input.name === 'createJiraIssueLink') {
+        const {inwardIssue, outwardIssue, linkType} = input.inputs;
+        const onNew = inwardIssue === 'TT-500' ? {type: {name: linkType}, outwardIssue: {key: outwardIssue}} : {type: {name: linkType}, inwardIssue: {key: inwardIssue}};
+        tickets['TT-500'].links.push(onNew);
+      }
       return {payload: {}};
     },
   };
 }
 
-function setup({items, closedBase = 0, records = {}, renderId = 'r1', meta = null, fromCache = false, auto = {}, jira = null}) {
-  const ids = {};
-  for (const id of ['to-post', 'review', 'dbnote', 'approve-all', 'n-post', 'n-pending', 'post-empty', 'review-empty', 'n-closed', 'log', 'log-empty', 'page-data']) ids[id] = new El();
-  ids['n-closed'].dataset.base = String(closedBase);
-  ids['log'].appendChild(ids['log-empty']);
-  ids['page-data'].textContent = JSON.stringify({render_id: renderId, site: 's', base: 'https://x/browse/', server: 'Atlassian MCP', auto, claimed_comments: []});
-  const cards = items.map(it => {
-    const c = new El('article');
-    Object.assign(c.dataset, {id: String(it.id), updated: 'u' + it.id, state: it.state, comment: it.comment ? '1' : '', ticket: it.ticket, change: it.change});
-    ids[it.state === 'pending' ? 'review' : 'to-post'].appendChild(c);
-    return c;
-  });
-  let snapshot = null;
-  const store = {...records};
-  const metaDoc = {value: meta};
-  const emit = () => snapshot({docs: Object.entries(store).map(([id, v]) => ({id, data: () => v}))});
-  const db = {
-    collection: () => ({onSnapshot: cb => { snapshot = cb; emit(); }}),
-    doc: path => path === 'meta/render' ? {
-      set: async v => { metaDoc.value = v; },
-      get: async () => ({exists: metaDoc.value !== null, data: () => metaDoc.value, metadata: {fromCache}}),
-    } : {
-      set: async v => { store[path.split('/')[1]] = v; emit(); },
-      delete: async () => { delete store[path.split('/')[1]]; emit(); },
-      get: async () => ({data: () => null}),
+// A fake db: collections of {id: data}, with snapshots to every watcher on each write.
+function fakeDb(initial) {
+  const store = {rows: {}, drafts: {}, choices: {}, meta: {}, ...structuredClone(initial)};
+  const watchers = {};
+  const emit = name => (watchers[name] || []).forEach(cb => cb({docs: Object.entries(store[name]).map(([id, v]) => ({id, data: () => v}))}));
+  return {
+    store, emit,
+    collection: name => ({onSnapshot: cb => { (watchers[name] ||= []).push(cb); cb({docs: Object.entries(store[name] || {}).map(([id, v]) => ({id, data: () => v}))}); }}),
+    doc: path => {
+      const [name, id] = path.split('/');
+      return {
+        set: async v => { store[name][id] = structuredClone(v); emit(name); },
+        delete: async () => { delete store[name][id]; emit(name); },
+        get: async () => ({exists: id in store[name], data: () => store[name][id], metadata: {fromCache: false}}),
+      };
     },
   };
-  globalThis.document = {
-    getElementById: id => ids[id] || null,
-    querySelectorAll: () => cards,
-    createElement: tag => new El(tag),
-  };
+}
+
+async function settle() { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)); }
+
+async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = null, server = 'Atlassian MCP'}) {
+  const ids = {};
+  for (const id of PAGE_IDS) ids[id] = new El();
+  ids['page-data'].textContent = JSON.stringify({render_id: '20261214T120000000000-aa', server});
+  const db = fakeDb({rows, drafts, choices, meta: meta || {config: CONFIG}});
+  const clipboard = {text: null};
+  globalThis.document = {getElementById: id => ids[id] || null, createElement: tag => new El(tag)};
   globalThis.window = {claude: {use: async name => (name === 'db' ? db : name === 'mcp' ? jira : null)}};
   globalThis.claude = globalThis.window.claude;
   globalThis.setTimeout = () => 0;
   globalThis.clearTimeout = () => {};
-  return {ids, cards, store, emit, db, metaDoc, jira};
-}
-
-async function settle() { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); }
-
-async function run(state) {
+  Object.defineProperty(globalThis, 'navigator', {value: {clipboard: {writeText: async t => { clipboard.text = t; }}}, configurable: true});
   new Function(script)();
   await settle();
-  return state;
+  return {ids, db, jira, clipboard};
 }
 
-// Clicks a card's button by its data-act, as the page's click handler sees it.
-async function act(card, name) {
-  const target = {closest: () => ({dataset: {act: name}})};
-  (card._listeners.click || []).forEach(fn => fn({target}));
+const card = (page, id) => page.ids['to-post'].find(e => e.tagName === 'ARTICLE' && e.dataset.id === String(id))
+  || page.ids['review'].find(e => e.tagName === 'ARTICLE' && e.dataset.id === String(id));
+const btn = (root, label) => root.find(e => e.tagName === 'BUTTON' && e.textContent.startsWith(label));
+async function click(root, label) {
+  const b = btn(root, label);
+  assert.ok(b, `no button "${label}" in: ${root.allText.replace(/\s+/g, ' ').slice(0, 300)}`);
+  assert.ok(!b.disabled, `button "${label}" is disabled`);
+  b.fire('click');
   await settle();
 }
 
-const confirmLines = card => card.querySelector('.confirm ul').children.map(li => li.textContent);
-const errorText = card => card.querySelector('.err').textContent;
+const row = (id, ticket, extra = {}) => ({id, ticket, title: 'T', repo: 'r', source: 'ticket-flow', moment: 'm' + id,
+  plan: '', created: '2026-12-14T10:00:00-05:00', drafted: 'd' + id, draft_version: 1, logged: false, ...extra});
+const draft = (id, extra = {}) => ({id, drafted: 'd' + id, status_from: null, status_to: null, comment: '',
+  new_ticket: null, fields: null, base: null, flags: [], others_ticket: false, ...extra});
+const posted = (id, body) => ({id, body, created: '2026-12-14T16:00:00.000-0500', author: {accountId: ME}});
 
-const items = [
-  {id: 1, state: 'pending', ticket: 'PROJ-1', change: 'To Do -> In Progress', comment: false},
-  {id: 2, state: 'pending', ticket: 'PROJ-2', change: 'comment', comment: true},
-  {id: 3, state: 'approved', ticket: 'PROJ-3', change: 'comment', comment: true},
-];
-const logRows = ids => ids.log.children.filter(r => r !== ids['log-empty']);
-let passed = 0;
-const check = (name, fn) => { fn(); passed++; console.log('ok', name); };
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
 
-// 1. A done record moves its card to the log; counts and empty states follow.
-{
-  const t = await run(setup({items, closedBase: 4, records: {
-    1: {id: 1, action: 'done', item_updated: 'u1', at: '2026-12-11T18:00:00Z', result: 'https://x/browse/PROJ-1', comment_id: '900'},
-  }}));
-  check('done moves card to log', () => {
-    assert.equal(t.cards[0].hidden, true);
-    const rows = logRows(t.ids);
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0].children[0].textContent, '1');
-    assert.equal(rows[0].children[3].textContent, 'posted');
-    assert.equal(rows[0].children[1].children[0].href, 'https://x/browse/PROJ-1');
-  });
-  check('counts follow the move', () => {
-    assert.equal(t.ids['n-pending'].textContent, 1);
-    assert.equal(t.ids['n-post'].textContent, 1);
-    assert.equal(t.ids['n-closed'].textContent, 5);
-    assert.equal(t.ids['log-empty'].hidden, true);
-  });
-  check('banner does not count the finished row', () => {
-    assert.match(t.ids.dbnote.textContent, /^Rows you finish here move to the log at once/);
-  });
-  // 2. Claude claims the record: the card stays in the log.
-  delete t.store[1];
-  t.emit();
-  check('claimed record keeps the card in the log', () => {
-    assert.equal(t.cards[0].hidden, true);
-    assert.equal(logRows(t.ids).length, 1);
-  });
-}
+test('rows appear live and land in the right sections', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Hello there team.'})}});
+  assert.ok(card(page, 1), 'card 1 in review');
+  assert.equal(page.ids['n-pending'].textContent, 1);
+  page.db.store.rows[2] = row(2, 'TT-2');
+  page.db.store.drafts[2] = draft(2, {status_to: 'Review', status_from: 'In Progress'});
+  page.db.emit('rows'); page.db.emit('drafts');
+  await settle();
+  assert.ok(card(page, 2), 'new row appears without a reload');
+  assert.equal(page.ids['n-pending'].textContent, 2);
+});
 
-// 3. A reject moves the card with Undo; Undo brings it back.
-{
-  const t = await run(setup({items, records: {2: {id: 2, action: 'reject', item_updated: 'u2', at: '2026-12-11T18:00:00Z'}}}));
-  check('reject moves card to log with Undo', () => {
-    assert.equal(t.cards[1].hidden, true);
-    const row = logRows(t.ids)[0];
-    assert.equal(row.children[3].textContent, 'rejected');
-    assert.equal(row.children[5].children[0].textContent, 'Undo');
-  });
-  logRows(t.ids)[0].children[5].children[0].click();
-  await new Promise(r => setImmediate(r));
-  check('Undo brings the card back', () => {
-    assert.equal(t.cards[1].hidden, false);
-    assert.equal(logRows(t.ids).length, 0);
-    assert.equal(t.ids['log-empty'].hidden, false);
-    assert.equal(t.ids['n-pending'].textContent, 2);
-  });
-}
+test('a row whose draft has not arrived waits', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1', {drafted: 'new'})}, drafts: {1: draft(1, {comment: 'x'})}});
+  assert.match(card(page, 1).allText, /Loading this draft/);
+  assert.equal(btn(card(page, 1), 'Approve'), null);
+});
 
-// 4. A stale done stays on its card; a record with no card is ignored.
-{
-  const t = await run(setup({items, records: {
-    1: {id: 1, action: 'done', item_updated: 'old', at: '2026-12-11T18:00:00Z', result: 'https://x/1'},
-    99: {id: 99, action: 'done', item_updated: 'u99', at: '2026-12-11T18:00:00Z', result: 'https://x/99'},
-  }}));
-  check('stale done stays on its card', () => {
-    assert.equal(t.cards[0].hidden, false);
-    assert.equal(logRows(t.ids).length, 0);
-    assert.match(t.cards[0].querySelector('.decided').querySelector('span').textContent, /changed after you decided/);
-  });
-  check('record with no card ignored', () => {
-    assert.equal(t.ids['n-closed'].textContent, 0);
-  });
-  check('banner counts the stale row for Claude', () => {
-    assert.match(t.ids.dbnote.textContent, /^1 decision here waits for Claude/);
-  });
-}
+test('approve a comment, copy, mark posted, apply the move', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', comments: [posted('77', 'Work started in repo on branch tt1.')]}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Work started in repo on branch tt1.', status_from: 'To Do', status_to: 'In Progress'})}});
+  await click(card(page, 1), 'Approve');
+  assert.equal(page.db.store.choices[1].action, 'approve');
+  assert.ok(page.ids['to-post'].find(e => e.dataset.id === '1'), 'moved to "to post"');
+  await click(card(page, 1), 'Copy comment');
+  assert.equal(page.clipboard.text, 'Work started in repo on branch tt1.');
+  await click(card(page, 1), 'Mark posted');
+  assert.match(card(page, 1).allText, /Move TT-1 in Jira from To Do to In Progress/);
+  await click(card(page, 1), 'Apply now');
+  const d = page.db.store.choices[1];
+  assert.equal(d.action, 'done');
+  assert.equal(d.comment_id, '77');
+  assert.deepEqual(jira.writes.map(w => w.tool), ['transitionJiraIssue']);
+  assert.equal(card(page, 1), null, 'finished rows leave the cards');
+  assert.match(page.ids.log.allText, /posted/);
+});
 
-// 5. An approved comment waiting to be posted is not counted as waiting for Claude.
-{
-  const t = await run(setup({items, records: {2: {id: 2, action: 'approve', item_updated: 'u2', at: 'x'}}}));
-  check('approved comment waits for the user, not Claude', () => {
-    assert.match(t.ids.dbnote.textContent, /^Rows you finish here/);
-    assert.equal(t.ids['n-post'].textContent, 2);
-  });
-}
+test('comment only skips the move', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', comments: [posted('77', 'Some words for the team here.')]}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Some words for the team here.', status_to: 'In Progress'})}});
+  const tick = card(page, 1).find(e => e.tagName === 'INPUT');
+  tick.checked = true; tick.fire('change'); await settle();
+  await click(card(page, 1), 'Approve');
+  assert.equal(page.db.store.choices[1].comment_only, true);
+  await click(card(page, 1), 'Mark posted');
+  assert.doesNotMatch(card(page, 1).allText, /Move TT-1/);
+  await click(card(page, 1), 'Apply now');
+  assert.equal(page.db.store.choices[1].action, 'done');
+  assert.equal(page.db.store.choices[1].comment_only, true, 'carried to done');
+  assert.deepEqual(jira.writes, []);
+});
 
-// 6. The page claims meta/render when it is the newest render, and only then.
-{
-  const mine = '20261211T193000000000-aaaa1111';
-  const claims = [
-    ['claims an empty slot', null, mine],
-    ['claims over an older timed render', {id: '20261211T180000000000-bbbb2222'}, mine],
-    ['claims over an old untimed id', {id: 'f3a9c0d1e2b4a5c6'}, mine],
-    ['leaves a newer render alone', {id: '20261211T200000000000-cccc3333'}, '20261211T200000000000-cccc3333'],
-  ];
-  for (const [name, meta, want] of claims) {
-    const t = await run(setup({items, renderId: mine, meta}));
-    await new Promise(r => setImmediate(r));
-    check(name, () => assert.equal(t.metaDoc.value && t.metaDoc.value.id, want));
+test('edited wording is what is copied, matched, and recorded', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'In Progress', comments: [posted('80', 'My own better words about the change.')]}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Draft words nobody will post.'})}});
+  await click(card(page, 1), 'Edit wording');
+  const area = card(page, 1).find(e => e.tagName === 'TEXTAREA');
+  area.value = 'My own better words about the change.'; area.fire('input');
+  await click(card(page, 1), 'Approve with these words');
+  assert.equal(page.db.store.choices[1].comment, 'My own better words about the change.');
+  await click(card(page, 1), 'Copy comment');
+  assert.equal(page.clipboard.text, 'My own better words about the change.');
+  await click(card(page, 1), 'Mark posted');
+  await click(card(page, 1), 'Apply now');
+  assert.equal(page.db.store.choices[1].action, 'done');
+  assert.equal(page.db.store.choices[1].comment, 'My own better words about the change.');
+});
+
+test('several matching comments: pick one', async () => {
+  const body = 'Merged into dev: the report shows the EIN.';
+  const jira = fakeJira({tickets: {'TT-1': {status: 'Review', comments: [posted('90', body), posted('91', body)]}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: body})}, choices: {1: {id: 1, action: 'approve', item_updated: 'd1'}}});
+  await click(card(page, 1), 'Mark posted');
+  assert.match(card(page, 1).allText, /Pick the one/);
+  const choices = card(page, 1).findAll(e => e.tagName === 'BUTTON' && e.textContent.startsWith('Use the comment'));
+  assert.equal(choices.length, 2);
+  choices[1].fire('click'); await settle();
+  await click(card(page, 1), 'Apply now');
+  assert.equal(page.db.store.choices[1].comment_id, '91');
+});
+
+test('a comment already recorded for another row is not matched again', async () => {
+  const body = 'Merged into dev: the report shows the EIN.';
+  const jira = fakeJira({tickets: {'TT-1': {status: 'Review', comments: [posted('90', body)]}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1'), 2: row(2, 'TT-1')}, drafts: {1: draft(1, {comment: body}), 2: draft(2, {comment: body})},
+    choices: {1: {id: 1, action: 'done', item_updated: 'd1', comment_id: '90', at: 'x'}, 2: {id: 2, action: 'approve', item_updated: 'd2'}}});
+  await click(card(page, 2), 'Mark posted');
+  assert.match(card(page, 2).allText, /was not found/);
+});
+
+test('field changed in Jira since the draft: close as failed', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', summary: 'Someone renamed it'}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {fields: {summary: 'New name'}, base: {summary: 'Old name'}})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  assert.match(card(page, 1).allText, /changed in Jira since the draft/);
+  await click(card(page, 1), 'Close as failed');
+  const d = page.db.store.choices[1];
+  assert.equal(d.action, 'failed');
+  assert.match(d.reason, /changed in Jira/);
+  assert.match(page.ids.log.allText, /failed/);
+  assert.deepEqual(jira.writes, []);
+});
+
+test('field edit applies when the base still holds', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', summary: 'Old name', labels: ['A']}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {fields: {summary: 'New name', labels: ['NPS']}, base: {summary: 'Old name'}})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  await click(card(page, 1), 'Apply now');
+  const edit = jira.writes.find(w => w.tool === 'editJiraIssue');
+  assert.deepEqual(edit.input.fields, [{id: 'summary', value: 'New name'}, {id: 'labels', value: ['A', 'NPS']}]);
+  assert.equal(page.db.store.choices[1].action, 'done');
+});
+
+test('a new ticket linked to another row\'s new ticket waits, then uses its key', async () => {
+  const jira = fakeJira({tickets: {}});
+  const nt = n => ({project: 'TT', type: 'Task', summary: 'Ticket ' + n, description: 'D'});
+  const page = await load({jira,
+    rows: {1: row(1, 'NEW-1'), 2: row(2, 'NEW-2')},
+    drafts: {1: draft(1, {new_ticket: nt(1)}), 2: draft(2, {new_ticket: {...nt(2), links: [{type: 'Blocks', inward: 'NEW', outward: 'NEW-1', wording: 'blocks'}]}})}});
+  await click(card(page, 2), 'Approve and apply in Jira');
+  assert.match(card(page, 2).allText, /waits for row 1/);
+  assert.equal(btn(card(page, 2), 'Close as failed'), null, 'waiting is not failing');
+  await click(card(page, 1), 'Approve and apply in Jira');
+  await click(card(page, 1), 'Apply now');
+  assert.equal(page.db.store.choices[1].created_key, 'TT-500');
+  jira.tickets['TT-501'] = {status: 'To Do', links: []};
+  await click(card(page, 2), 'Approve and apply in Jira');
+  assert.match(card(page, 2).allText, /Link: the new ticket blocks TT-500/);
+});
+
+test('a new ticket whose linked row was rejected can only close', async () => {
+  const jira = fakeJira({tickets: {}});
+  const page = await load({jira,
+    rows: {1: row(1, 'NEW-1'), 2: row(2, 'NEW-2')},
+    drafts: {1: draft(1, {new_ticket: {project: 'TT', type: 'Task', summary: 'A', description: 'D'}}),
+      2: draft(2, {new_ticket: {project: 'TT', type: 'Task', summary: 'B', description: 'D', links: [{type: 'Blocks', inward: 'NEW', outward: 'NEW-1'}]}})},
+    choices: {1: {id: 1, action: 'reject', item_updated: 'd1', at: 'x'}}});
+  await click(card(page, 2), 'Approve and apply in Jira');
+  assert.match(card(page, 2).allText, /was rejected/);
+  assert.ok(btn(card(page, 2), 'Close as failed'));
+});
+
+test('stale and unknown choices ask to decide again', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1'), 2: row(2, 'TT-2')}, drafts: {1: draft(1, {comment: 'a b c'}), 2: draft(2, {comment: 'a b c'})},
+    choices: {1: {id: 1, action: 'approve', item_updated: 'old'}, 2: {id: 2, action: 'posted', item_updated: 'd2'}}});
+  for (const id of [1, 2]) {
+    assert.match(card(page, id).allText, /decide again/);
+    assert.equal(btn(card(page, id), 'Mark posted'), null);
   }
-  const cached = await run(setup({items, renderId: mine, meta: {id: '20261211T180000000000-bbbb2222'}, fromCache: true}));
-  await new Promise(r => setImmediate(r));
-  check('never claims from a cached read', () => assert.equal(cached.metaDoc.value.id, '20261211T180000000000-bbbb2222'));
-}
+  await click(card(page, 1), 'Undo');
+  assert.equal(page.db.store.choices[1], undefined);
+  assert.ok(btn(card(page, 1), 'Approve'));
+});
 
-// 7. Jira writes from the page. Specs are shaped as jira_queue.auto_spec returns them.
-const FLOW = ['To Do', 'In Progress', 'Review', 'Done'];
-const CREATED = '2026-12-11T10:00:00-05:00';
-const spec = over => ({key: 'PROJ-1', flow: FLOW, status_from: 'To Do', status_to: 'In Progress', comment: '',
-                       fields: null, new_ticket: null, created: CREATED, ...over});
-const one = [{id: 1, state: 'pending', ticket: 'PROJ-1', change: 'x', comment: false}];
+test('reject goes to the log; undo brings it back', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'a b c'})}});
+  await click(card(page, 1), 'Reject');
+  assert.equal(card(page, 1), null);
+  await click(page.ids.log, 'Undo');
+  assert.ok(card(page, 1));
+});
 
-async function page({auto, tickets, search, meta = null, renderId = '20261211T193000000000-aaaa1111', cardItems = one, records = {}}) {
-  return run(setup({items: cardItems, auto: {1: auto}, jira: fakeJira({tickets, search}), meta, renderId, records}));
-}
+test('without the connector, approvals save and Jira buttons are disabled', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1'), 2: row(2, 'TT-2')}, drafts: {1: draft(1, {comment: 'a b c'}), 2: draft(2, {status_to: 'Review'})}});
+  assert.match(page.ids.dbnote.textContent, /Jira is off on this page.*Approvals and rejections still save/);
+  await click(card(page, 2), 'Approve');
+  assert.equal(page.db.store.choices[2].action, 'approve');
+  assert.ok(btn(card(page, 2), 'Apply in Jira').disabled);
+  await click(card(page, 1), 'Approve');
+  assert.ok(btn(card(page, 1), 'Mark posted').disabled);
+});
 
-{
-  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do'}}});
-  await act(t.cards[0], 'prepare');
-  check('a forward move on your own ticket is offered', () => {
-    assert.deepEqual(confirmLines(t.cards[0]), ['Move PROJ-1 in Jira from To Do to In Progress, under your account.']);
-    assert.equal(t.jira.writes.length, 0);
-  });
-  await act(t.cards[0], 'apply-now');
-  check('Apply now makes the move and records done', () => {
-    assert.deepEqual(t.jira.writes.map(w => w.tool), ['transitionJiraIssue']);
-    assert.equal(t.jira.writes[0].input.targetStatus.name, 'In Progress');
-    assert.equal(t.store[1].action, 'done');
-  });
-}
+test('approve all skips flagged rows', async () => {
+  const jira = fakeJira();
+  const page = await load({jira, rows: {1: row(1, 'TT-1'), 2: row(2, 'TT-2'), 3: row(3, 'TT-3')},
+    drafts: {1: draft(1, {comment: 'a b c'}), 2: draft(2, {comment: 'a b c', flags: ['check first']}), 3: draft(3, {status_to: 'Review'})}});
+  assert.equal(page.ids['approve-all'].textContent, 'Approve all unflagged (1)');
+  page.ids['approve-all'].fire('click'); await settle();
+  assert.equal(page.db.store.choices[1].action, 'approve');
+  assert.equal(page.db.store.choices[2], undefined);
+  assert.equal(page.db.store.choices[3], undefined);
+});
 
-{
-  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'Review'}}});
-  await act(t.cards[0], 'prepare');
-  check('a backward move is refused', () => {
-    assert.match(errorText(t.cards[0]), /Review to In Progress isn't a forward move/);
-    assert.deepEqual(confirmLines(t.cards[0]), []);
-    assert.equal(t.jira.writes.length, 0);
-  });
-}
+test('an older render refuses to act in Jira', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_to: 'In Progress'})},
+    meta: {config: CONFIG, render: {id: '20991231T000000000000-ff'}}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  assert.match(card(page, 1).allText, /older than the latest version/);
+  assert.deepEqual(jira.writes, []);
+});
 
-{
-  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do', assignee: 'acc-other'}}});
-  await act(t.cards[0], 'prepare');
-  check("someone else's ticket doesn't move", () => {
-    assert.match(errorText(t.cards[0]), /assigned to someone else/);
-    assert.equal(t.jira.writes.length, 0);
-  });
-}
+test('someone else\'s ticket: the move is left alone', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', assignee: 'acc-other', comments: [posted('5', 'Words for the other person here.')]}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Words for the other person here.', status_to: 'In Progress'})},
+    choices: {1: {id: 1, action: 'approve', item_updated: 'd1'}}});
+  await click(card(page, 1), 'Mark posted');
+  assert.match(card(page, 1).allText, /Leave the status alone: TT-1 is assigned to someone else/);
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(jira.writes, []);
+  assert.equal(page.db.store.choices[1].action, 'done');
+});
 
-{
-  const fields = {set: {description: 'New text for the ticket'}, base: {description: 'Old text'}};
-  const t = await page({auto: spec({status_to: null, fields}), tickets: {'PROJ-1': {status: 'To Do', description: 'Someone changed this'}}});
-  await act(t.cards[0], 'prepare');
-  check('a field changed in Jira since the draft is left for Claude', () => {
-    assert.match(errorText(t.cards[0]), /description changed in Jira since the draft/);
-    assert.equal(t.jira.writes.length, 0);
-  });
-}
+test('a new ticket reads as sentences, not JSON', async () => {
+  const t = {project: 'TT', type: 'Task', summary: 'Follow up', description: 'Do the thing.', labels: ['NPS'],
+    assignee: {accountId: 'acc-123456789'}, links: [{type: 'Blocks', inward: 'NEW', outward: 'TT-9', wording: 'blocks'},
+      {type: 'Relates', inward: 'NEW-2', outward: 'NEW', wording: 'relates to'}]};
+  const page = await load({rows: {1: row(1, 'NEW-1'), 2: row(2, 'NEW-2')},
+    drafts: {1: draft(1, {new_ticket: t}), 2: draft(2, {new_ticket: {...t, links: []}})}});
+  const text = card(page, 1).allText;
+  assert.doesNotMatch(text, /[[{]"/, 'no raw JSON');
+  assert.match(text, /This new ticket blocks TT-9/);
+  assert.match(text, /Row 2's new ticket relates to this new ticket/);
+  assert.match(text, /Assign to account …456789/);
+  assert.ok(card(page, 1).find(e => e.className === 'chip' && e.textContent === 'NPS'), 'labels as chips');
+});
 
-{
-  const fields = {set: {labels: ['api']}, base: {}};
-  const t = await page({auto: spec({status_to: null, fields}), tickets: {'PROJ-1': {status: 'To Do', labels: ['web']}}});
-  await act(t.cards[0], 'prepare');
-  await act(t.cards[0], 'apply-now');
-  check('labels are added to the current ones, never replaced', () => {
-    assert.equal(t.jira.writes.length, 1);
-    assert.equal(t.jira.writes[0].tool, 'editJiraIssue');
-    assert.deepEqual(t.jira.writes[0].input.fields, [{id: 'labels', value: ['web', 'api']}]);
-  });
-}
+test('a description edit shows what it holds now and what it will hold', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1')},
+    drafts: {1: draft(1, {fields: {description: 'New words.', labels: ['FGS']}, base: {description: 'Old words.'}})}});
+  const text = card(page, 1).allText;
+  assert.match(text, /Now .*Old words\..*Will be .*New words\./s);
+  assert.match(text, /Add labels/);
+  assert.doesNotMatch(text, /\["FGS"\]/);
+});
 
-{
-  const posted = [{id: 3, state: 'approved', ticket: 'PROJ-1', change: 'comment', comment: true}];
-  const auto = spec({comment: 'Work started in example-api on branch proj1-totals.'});
-  const t = await run(setup({items: posted, auto: {3: auto}, jira: fakeJira({tickets: {'PROJ-1': {status: 'To Do', comments: [
-    {id: '77', created: '2026-12-11T12:00:00.000-0500', author: {accountId: 'acc-other'}, body: 'Work started in example-api on branch proj1-totals.'},
-  ]}}}), renderId: '20261211T193000000000-aaaa1111'}));
-  await act(t.cards[0], 'prepare');
-  check("a comment that isn't yours isn't taken as posted", () => {
-    assert.match(errorText(t.cards[0]), /Your comment was not found on PROJ-1/);
-    assert.equal(t.jira.writes.length, 0);
-  });
-}
+test('flags show before the move and the comment', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1')},
+    drafts: {1: draft(1, {comment: 'Hello there team.', status_from: 'To Do', status_to: 'In Progress', flags: ['Check the owner.']})}});
+  const body = card(page, 1).find(e => e.className === 'body');
+  const at = cls => body.children.findIndex(e => e.className === cls);
+  assert.ok(at('flags') >= 0 && at('flags') < at('move') && at('flags') < at('comment'), 'flags come first');
+});
 
-{
-  const posted = [{id: 3, state: 'approved', ticket: 'PROJ-1', change: 'comment', comment: true}];
-  const auto = spec({comment: 'Work started in example-api on branch proj1-totals.'});
-  const t = await run(setup({items: posted, auto: {3: auto}, jira: fakeJira({tickets: {'PROJ-1': {status: 'To Do', comments: [
-    {id: '77', created: '2026-12-11T12:00:00.000-0500', author: {accountId: ME}, body: 'Work started in example-api on branch proj1-totals.'},
-  ]}}}), renderId: '20261211T193000000000-aaaa1111'}));
-  await act(t.cards[0], 'prepare');
-  await act(t.cards[0], 'apply-now');
-  check('your posted comment is found and the move is made', () => {
-    assert.equal(errorText(t.cards[0]), '');
-    assert.deepEqual(t.jira.writes.map(w => w.tool), ['transitionJiraIssue']);
-    assert.equal(t.store[3].action, 'done');
-    assert.equal(t.store[3].comment_id, '77');
-    assert.match(t.store[3].result, /PROJ-1\?focusedCommentId=77$/);
-  });
-}
+test('copy says Copied, and the ticket opens from a link', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Some words here.'})},
+    choices: {1: {id: 1, action: 'approve', item_updated: 'd1'}}});
+  await click(card(page, 1), 'Copy comment');
+  assert.ok(btn(card(page, 1), 'Copied'), 'label changes');
+  const open = card(page, 1).find(e => e.tagName === 'A' && e.textContent === 'Open TT-1');
+  assert.equal(open.href, 'https://x/browse/TT-1');
+});
 
-{
-  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd'};
-  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}),
-                        tickets: {}, search: [{key: 'PROJ-7', fields: {summary: 'Retry uploads'}}]});
-  await act(t.cards[0], 'prepare');
-  await act(t.cards[0], 'apply-now');
-  check('a ticket an earlier try made is used, not made again', () => {
-    assert.equal(t.jira.writes.length, 0);
-    assert.equal(t.store[1].action, 'done');
-    assert.equal(t.store[1].created_key, 'PROJ-7');
-  });
-}
+test('a busy row says what it is doing', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_from: 'To Do', status_to: 'In Progress'})}});
+  btn(card(page, 1), 'Approve and apply').fire('click');
+  assert.match(card(page, 1).allText, /Checking Jira…/);
+  await settle();
+  assert.doesNotMatch(card(page, 1).allText, /Checking Jira/);
+});
 
-{
-  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd'};
-  const search = [];
-  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}), tickets: {}, search});
-  await act(t.cards[0], 'prepare');
-  check('with no earlier ticket, Prepare offers to create one', () => {
-    assert.match(confirmLines(t.cards[0])[0], /^Create a PROJ Task, "Retry uploads"/);
-  });
-  search.push({key: 'PROJ-7', fields: {summary: 'Retry uploads'}});  // made elsewhere between Prepare and Apply now
-  await act(t.cards[0], 'apply-now');
-  check('a ticket made after Prepare is found at Apply now, not made again', () => {
-    assert.equal(t.jira.writes.length, 0);
-    assert.equal(t.store[1].action, 'done');
-    assert.equal(t.store[1].created_key, 'PROJ-7');
-    assert.ok(t.store[1].notes.includes('used PROJ-7, created earlier'));
-  });
-}
+test('a finished row is announced near the top, and dbnote is left alone', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1'), 2: row(2, 'TT-2')},
+    drafts: {1: draft(1, {status_from: 'To Do', status_to: 'In Progress'}), 2: draft(2, {comment: 'Words.'})}});
+  await click(card(page, 1), 'Approve and apply');
+  await click(card(page, 1), 'Apply now');
+  const note = page.ids['done-note'];
+  assert.equal(note.hidden, false);
+  assert.match(note.allText, /Row 1 finished: moved TT-1 from To Do to In Progress/);
+  assert.ok(note.find(e => e.tagName === 'A' && e.href === 'https://x/browse/TT-1'), 'result link');
+  await click(card(page, 2), 'Reject');
+  assert.match(note.allText, /Row 2 rejected/);
+  await click(note, 'Undo');
+  assert.equal(page.db.store.choices[2], undefined);
+  assert.equal(note.hidden, true);
+});
 
-{
-  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd'};
-  const records = {1: {id: 1, action: 'applying', item_updated: 'u1', at: '2026-12-11T18:00:00Z', created_key: 'PROJ-7'}};
-  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}),
-                        tickets: {}, search: [], records});
-  check('a stopped try with a saved ticket key offers Try again', () => {
-    assert.equal(t.cards[0].querySelector('.decided').querySelector('[data-act=retry]').hidden, false);
-  });
-  await act(t.cards[0], 'retry');
-  check('Try again uses the saved ticket key', () => {
-    assert.match(confirmLines(t.cards[0])[0], /^Use PROJ-7, which you already created/);
-  });
-  await act(t.cards[0], 'apply-now');
-  check('and Apply now makes no second ticket', () => {
-    assert.equal(t.jira.writes.length, 0);
-    assert.equal(t.store[1].action, 'done');
-    assert.equal(t.store[1].created_key, 'PROJ-7');
-  });
-}
+test('count tiles jump to their sections; to post is hot only above zero', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Words.'})}});
+  assert.equal(page.ids['go-post'].className, 'tile');
+  page.ids['go-review'].fire('click');
+  assert.equal(page.ids['h-review'].scrolled, 1);
+  await click(card(page, 1), 'Approve');
+  assert.equal(page.ids['go-post'].className, 'tile hot');
+});
 
-{
-  const tickets = {'PROJ-1': {status: 'To Do'}};
-  const t = await page({auto: spec({status_to: 'Review'}), tickets});
-  await act(t.cards[0], 'prepare');
-  tickets['PROJ-1'].status = 'In Progress';  // someone moved it between Prepare and Apply now
-  await act(t.cards[0], 'apply-now');
-  check('a status changed after Prepare stops Apply now', () => {
-    assert.match(errorText(t.cards[0]), /PROJ-1 is now In Progress, not To Do/);
-    assert.equal(t.jira.writes.length, 0);
-    assert.equal(t.store[1], undefined);
-  });
-}
+test('the log shows the local date', async () => {
+  // test_page.py runs this with TZ=America/New_York.
+  const page = await load({rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Words.'})},
+    choices: {1: {id: 1, action: 'reject', item_updated: 'd1', at: '2026-12-15T02:00:00.000Z'}}});
+  if (process.env.TZ === 'America/New_York') assert.match(page.ids.log.allText, /2026-12-14/);
+});
 
-{
-  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd'};
-  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}),
-                        tickets: {}, search: [{key: 'PROJ-7', fields: {summary: 'Retry uploads'}}, {key: 'PROJ-8', fields: {summary: 'Retry uploads'}}]});
-  await act(t.cards[0], 'prepare');
-  check('two of your tickets with the same summary stop the row', () => {
-    assert.match(errorText(t.cards[0]), /More than one PROJ ticket you made has this summary \(PROJ-7, PROJ-8\)/);
-    assert.equal(t.jira.writes.length, 0);
-  });
-}
+test('edited wording must keep the AI disclosure line', async () => {
+  const words = 'Progress here.\n\nDrafted with AI assistance (Claude Code) and reviewed by Test Person.';
+  const page = await load({rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: words})}});
+  await click(card(page, 1), 'Edit wording');
+  await click(card(page, 1), 'Approve with these words');  // unchanged: fine
+  assert.equal(page.db.store.choices[1].action, 'approve');
+  await click(card(page, 1), 'Undo');
+  await click(card(page, 1), 'Edit wording');
+  const typed = text => { const area = card(page, 1).find(e => e.tagName === 'TEXTAREA'); area.value = text; area.fire('input'); };
+  typed('Progress here, reworded.');
+  await click(card(page, 1), 'Approve with these words');
+  assert.equal(page.db.store.choices[1], undefined, 'not saved');
+  assert.match(card(page, 1).allText, /Keep the line that starts "Drafted with AI assistance \(Claude Code\)"/);
+  assert.equal(card(page, 1).find(e => e.tagName === 'TEXTAREA').value, 'Progress here, reworded.', 'the edit is kept');
+  typed('Progress here, reworded.\n\nDrafted with AI assistance (Claude Code) and reviewed by Test Person.');
+  await click(card(page, 1), 'Approve with these words');
+  assert.equal(page.db.store.choices[1].comment, 'Progress here, reworded.\n\nDrafted with AI assistance (Claude Code) and reviewed by Test Person.');
+});
 
-{
-  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd', labels: ['web']};
-  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}), tickets: {}, search: []});
-  await act(t.cards[0], 'prepare');
-  await act(t.cards[0], 'apply-now');
-  check('a new ticket is created, and nothing else is written', () => {
-    assert.deepEqual(t.jira.writes.map(w => w.tool), ['createJiraIssue']);
-    assert.deepEqual(t.jira.writes[0].input.labels, ['web']);
-    assert.equal(t.store[1].action, 'done');
-    assert.equal(t.store[1].created_key, 'PROJ-500');
-  });
-}
-
-{
-  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do'}}, meta: {id: '20261212T000000000000-cccc3333'}});
-  await act(t.cards[0], 'prepare');
-  check('a newer render stops the page before it reads Jira', () => {
-    assert.match(errorText(t.cards[0]), /older than the latest version/);
-    assert.equal(t.jira.writes.length, 0);
-  });
-}
-
-{
-  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do'}}});
-  await act(t.cards[0], 'prepare');
-  t.metaDoc.value = {id: '20261212T000000000000-cccc3333'};  // Claude published a newer page meanwhile
-  await act(t.cards[0], 'apply-now');
-  check('a render published after Prepare stops Apply now', () => {
-    assert.match(errorText(t.cards[0]), /older than the latest version/);
-    assert.equal(t.jira.writes.length, 0);
-    assert.equal(t.store[1], undefined);
-  });
-}
+test('the connector is found by the name the settings give', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}, servers: ['Jira (Work)']});
+  const page = await load({jira, server: 'Jira (Work)', rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_to: 'In Progress'})}});
+  assert.ok(btn(card(page, 1), 'Approve and apply'), 'Jira buttons are on');
+  assert.equal(page.ids.dbnote.textContent, '');
+});
 
 for (const [name, servers, words] of [
   ['a connector under another name is named on the page', ['Jira (Work)'], /no connector named "Atlassian MCP" was found/],
   ['a connector that fails is named on the page', null, /the connector "Atlassian MCP" did not answer/],
 ]) {
-  const t = await run(setup({items: one, auto: {1: spec()}, jira: fakeJira({servers})}));
-  check(name, () => {
-    assert.match(t.ids.dbnote.textContent, words);
-    assert.match(t.ids.dbnote.textContent, /Apply in Jira is off/);
+  test(name, async () => {
+    const page = await load({jira: fakeJira({servers}), rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_to: 'In Progress'})}});
+    assert.match(page.ids.dbnote.textContent, words);
+    assert.match(page.ids.dbnote.textContent, /Jira is off on this page.*Approvals and rejections still save.*setup/);
+    assert.ok(btn(card(page, 1), 'Approve'), 'approving still works');
   });
 }
 
-{
-  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do'}}});
-  check('a found connector says nothing about being off', () => assert.doesNotMatch(t.ids.dbnote.textContent, /is off/));
-}
+test('a page without connector access says so', async () => {
+  const page = await load({jira: null, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Words.'})}});
+  assert.match(page.ids.dbnote.textContent, /Jira is off on this page: this page may not have access to your connectors\./);
+  assert.match(page.ids.dbnote.textContent, /check the page's declaration/);
+});
 
-{
-  const t = await run(setup({items: one, auto: {1: spec()}, jira: null}));
-  check('a page without connector access says so', () => {
-    assert.match(t.ids.dbnote.textContent, /Apply in Jira is off: this page may not have access to your connectors\. Approve here/);
-    assert.match(t.ids.dbnote.textContent, /check the page's declaration/);
+if (OPS_PATH) {
+  test('rows written by jira_queue.py prepare show on the page', async () => {
+    const ops = JSON.parse(fs.readFileSync(OPS_PATH, 'utf8')).db_write_calls.flat();
+    const docs = {rows: {}, drafts: {}, meta: {}};
+    for (const op of ops) { const [name, id] = op.path.split('/'); docs[name][id] = op.data; }
+    const jira = fakeJira({tickets: {'PROJ-1': {status: 'To Do', comments: [posted('7', 'Work started in repo on branch proj1-x.')]}}});
+    const page = await load({jira, rows: docs.rows, drafts: docs.drafts, meta: docs.meta});
+    const id = Object.keys(docs.rows)[0];
+    assert.match(card(page, id).allText, /Work started in repo on branch proj1-x/);
+    await click(card(page, id), 'Approve');
+    await click(card(page, id), 'Mark posted');
+    assert.match(card(page, id).allText, /Move PROJ-1 in Jira from To Do to In Progress/);
+    await click(card(page, id), 'Apply now');
+    assert.equal(page.db.store.choices[id].action, 'done');
   });
 }
 
-{
-  const t = await run(setup({items: one, auto: {}, jira: null}));
-  check('a page with nothing to apply says nothing about access', () => assert.doesNotMatch(t.ids.dbnote.textContent, /is off/));
+let failed = 0;
+for (const [name, fn] of tests) {
+  try { await fn(); console.log('ok  ', name); } catch (err) { failed++; console.log('FAIL', name, '\n', err && err.stack || err); }
 }
-
-console.log(`${passed} page checks passed`);
+if (failed) { console.log(`${failed} page check(s) failed`); process.exit(1); }
+console.log(`${tests.length} page checks passed`);

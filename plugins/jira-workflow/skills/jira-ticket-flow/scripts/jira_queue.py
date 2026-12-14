@@ -1,87 +1,83 @@
 #!/usr/bin/env python3
-"""Keep the queue of drafted Jira updates and render it as the review page.
+"""Check drafted Jira updates, turn them into db writes for the queue page, and render the page.
 
-The queue lives in ~/.claude/state/jira-ticket-flow/queue.json. Nothing here
-talks to Jira. The user posts approved comments by hand. The other changes (new
-ticket, field edits, transition) are made by the page itself on the user's Apply
-click when auto_spec() allows the row, and otherwise by Claude. Links are always
-Claude's: the page isn't granted a tool that makes them.
+The queue lives in the queue page's artifact db, which only the owner can read or write.
+The page is where every row is decided and finished: the user approves, rejects, edits,
+and marks comments posted there, and the page makes the other changes in Jira through
+their own Atlassian connector. It never posts a comment. Nothing here talks to Jira or
+to the db: Claude runs the db reads and writes this script prints.
 
-  jira_queue.py add < items.json        add or replace drafts (JSON list on stdin)
-  jira_queue.py list [--state pending]  numbered preview for the chat
-  jira_queue.py show ID                 print one item's comment as plain text (pipe to pbcopy)
-  jira_queue.py set ID [ID ...] --state approved|posted|rejected|failed|pending
-                [--result TEXT] [--comment-file PATH] [--comment-only]
-  jira_queue.py render --out DIR        write the page to DIR/index.html and print its render id
-  jira_queue.py apply --in FILE         apply decisions the user made on the page
+  jira_queue.py check < drafts.json               refuse drafts the page couldn't finish
+  jira_queue.py prepare --db FILE < drafts.json   print the db_write ops that queue them
+  jira_queue.py status --db FILE                  open rows, rows to log, and the ops after logging
+  jira_queue.py render --out DIR                  write the page to DIR/index.html, print its render id
 
-States: pending (waiting for review), approved (comment text approved, waiting for
-the user to post it in Jira), then posted, rejected, or failed.
+check, prepare, and render read the settings (settings.py) and stop if they are missing
+or broken; status reads only the db.
 
-The page writes each decision to its artifact db as decisions/{id}:
-  {"id": 12, "action": "approve" | "reject" | "posted" | "applying" | "done",
-   "comment": "edited text" (optional), "item_updated": the item's draft stamp (see
-   draft_stamp) when the page rendered it, "result" and "notes" (done only)}
-"applying" and "done" come from the page's own Jira calls, which it makes only for
-rows auto_spec() allows: no flags; a real ticket in a configured project, or a new
-ticket without links in the strict shape below; field edits only to description, summary, labels,
-or assignee, each but labels with its base; a status move along the project's flow.
-With the viewer's own Atlassian connector it verifies a posted comment, creates the
-new ticket, applies the field edits, and makes the forward move. It never posts a
-comment or makes a link. It saves "applying" (with the replaced values, and a new
-ticket's key once it has one) before and during its writes, and "done" after. It acts only while db
-meta/render holds this page's render id, so a tab left open on an older render
-cannot write to Jira. Claude saves the id after every publish, and the page claims the
-slot when it opens and finds an older id there.
-`apply` reads those documents (db_list output, one JSON object per line) and applies
-the ones that still fit the queue. It never approves edited wording or acts on Jira:
-it reports those for Claude to check and carry out.
+The db (one writer per document):
+  rows/{n}       Claude. Small index: id, ticket, title, repo, source, moment, plan,
+                 created, drafted, draft_version (the drafts/{n} document's db version,
+                 so it can be replaced or pruned without reading it), body_hash, logged.
+  drafts/{n}     Claude. The body: id, drafted, status_from, status_to, comment,
+                 new_ticket, fields, base, flags, others_ticket.
+  choices/{n}    The page. The user's decision and the page's progress:
+                 {"id", "action": "approve" | "reject" | "applying" | "done" | "failed",
+                  "item_updated": the draft's drafted stamp, "at", and optionally
+                  "comment" (edited wording), "comment_only", "comment_id", "result",
+                  "notes", "reason" (failed), "created_key", "before"}.
+  meta/next      Claude. {"value": next row number}.
+  meta/config    Claude. {"site", "base", "projects": {"PROJ": {"flow": [...]}}, "hash"}. The
+                 connector's name is in the page itself (render), so it is set in one place.
+  meta/render    The page claims it for its render id; Claude saves it after a publish.
 
-Before it writes, the page re-reads the ticket. The forward-only and someone-else's-ticket
-rules are checked by status and assignee as of the click, and a description Jira returns
-as HTML (images, mentions, panels) stops the row for Claude. For a new ticket it first
-searches for one the viewer already created with the same summary, so a retry never makes
-a duplicate. On Mark
-posted it finds the viewer's own comment on the ticket: made no earlier than 2 minutes
+A row's state comes from its decision: none is pending; approve on a comment row is
+waiting for the user to post; done is posted; reject, rejected; failed, failed; applying,
+interrupted. A decision whose item_updated isn't the draft's drafted stamp is stale:
+the draft changed after it, and the page asks for a new decision.
+
+What the page does in Jira, on the user's clicks only. Before any write it re-reads the
+ticket, so the rules hold as of the click: status moves only forward along the project's
+flow, never out of Blocked, Canceled, ARCHIVED, or a Done-category status, and someone
+else's ticket gets no move or field edit. A field edit is made only while the field still
+holds its base (its value when drafted); one already holding the approved value is
+skipped; a description Jira returns as HTML (images, mentions, panels) stops the row.
+Mark posted finds the user's own comment on the ticket: made no earlier than 2 minutes
 before the row was queued, sharing at least 80% of the words in the two texts together,
-and not already recorded for another row. A pending row with a
-comment is acted on only after Approve on the page has moved it to "Waiting for you to
-post" and the viewer clicks Mark posted there.
+and not already recorded for another row; with several matches the user picks one. For
+a new ticket it first searches for one the user created with the same summary since the
+day before the row was queued, so a retry never makes a duplicate. It saves "applying"
+(with the values it replaces, and a new ticket's key once it has one) before its writes,
+and "done" after. It acts only while meta/render holds its render id or an older one, so
+a tab left open on an older render can't write to Jira.
 
 Remaking the queue page, if its artifact is gone: publish the rendered page as a new
 artifact titled "Jira update queue", save its slug and url to artifact.json in the state
-folder, then declare_capabilities with the whole declaration (read_declaration first, and
-never send the mcp part alone, or the db rules go), with the settings' connector as server:
-  {"db": {"rules": [{"path": "decisions", "read": "owner", "write": "owner"},
+folder, then declare_capabilities with the whole declaration (read_declaration first),
+with the settings' connector as server:
+  {"db": {"rules": [{"path": "rows", "read": "owner", "write": "owner"},
+                    {"path": "drafts", "read": "owner", "write": "owner"},
+                    {"path": "choices", "read": "owner", "write": "owner"},
                     {"path": "meta", "read": "owner", "write": "owner"}]},
    "mcp": {"servers": [{"server": "Atlassian MCP", "tools": ["atlassianUserInfo",
      "getJiraIssue", "listJiraIssueComments", "transitionJiraIssue", "editJiraIssue",
      "createJiraIssue", "searchJiraIssuesUsingJql"]}]}}
-Leave out executeWrite: it would let the page make any write, comments included. A page
-declared before links moved to Claude still has it: publish the new page first, then
-declare again without it. Without the declaration the page hides its buttons, and
-approvals happen in chat only. Then save the render id.
+Leave out executeWrite: it would let the page make any write, comments included. Then
+save the render id.
 
-An item:
-  {"ticket": "PROJ-123", "title": "Freshness check", "repo": "example-api",
+A draft (the JSON Claude pipes in):
+  {"ticket": "PROJ-123", "title": "Retry uploads", "repo": "example-api",
    "source": "ticket-flow" | "pr-sync", "moment": "start", "status_from": "To Do",
    "status_to": "In Progress", "comment": "text", "new_ticket": {...},
    "fields": {"labels": ["api"]}, "base": {"description": "live text when drafted"},
-   "flags": ["..."], "plan": "the plan note the row belongs to"}
-"base" holds each edited field's live value when Claude drafted the row (labels need
-none: the page only adds labels). The page applies an edit only while the live value
-still equals its base, skips one that already equals the approved value, and leaves
-the row to Claude otherwise. A new ticket is drafted in this shape:
+   "flags": ["..."], "others_ticket": false, "plan": "path relative to the notes folder"}
+A new ticket looks like:
   {"project": "PROJ", "type": "Task", "summary": "...", "description": "...",
    "labels": ["web"], "assignee": {"accountId": "..."}, "parent": "PROJ-1",
    "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-140", "wording": "blocks"}]}
-where "NEW" is the ticket being created, "type" is the link type's name, and the
-inward ticket is the one the wording starts from ("NEW blocks PROJ-140"). The page
-creates a new ticket itself only when "links" is empty; one with links goes to Claude
-whole, so the ticket and its links are made together.
-A pending item with the same ticket, source, and moment is replaced in place and
-keeps its number, so re-running a preview never duplicates rows. An approved item
-with that key is left as it is, so a comment waiting to be posted is never drafted twice.
+with "ticket": "NEW-1" (any NEW-n label) on its row. "NEW" in a link is the ticket
+being created; the other end is a ticket that exists or another row's NEW-n, which
+the page uses once that row is done.
 """
 
 from __future__ import annotations
@@ -89,6 +85,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import hashlib
 import html
 import json
 import re
@@ -96,262 +93,43 @@ import secrets
 import sys
 from pathlib import Path
 
-from settings import SETTINGS, load_or_exit as load_settings
+from settings import load_or_exit as load_settings
 
-STATE_DIR = SETTINGS.parent
-QUEUE = STATE_DIR / "queue.json"
 ASSETS = Path(__file__).resolve().parent.parent / "assets"  # page script and styles; logos from signatry-brand-core
-STATES = ("pending", "approved", "posted", "rejected", "failed")
-OPEN_STATES = ("pending", "approved")
 KEEP_CLOSED_DAYS = 30
-SHOW_CLOSED_DAYS = 14
-ITEM_FIELDS = ("ticket", "title", "repo", "source", "moment", "status_from", "status_to",
-               "comment", "new_ticket", "fields", "base", "flags", "plan")
-PAGE_FIELDS = ("description", "summary", "labels", "assignee")  # field edits the page applies itself
+BATCH = 50  # db_write takes at most 50 ops a call
+PAGE_FIELDS = ("description", "summary", "labels", "assignee")  # the field edits the page makes
+DRAFT_KEYS = {"ticket", "title", "repo", "source", "moment", "status_from", "status_to", "comment",
+              "new_ticket", "fields", "base", "flags", "others_ticket", "plan"}
 NEW_TICKET_KEYS = {"project", "type", "summary", "description", "labels", "assignee", "parent", "links"}
+OPEN_ACTIONS = ("approve", "applying")  # decided but not finished: the row is kept, never redrafted
+CLOSED_ACTIONS = ("done", "reject", "failed")
 TICKET_KEY = re.compile(r"^([A-Z][A-Z0-9]*)-\d+$")
-COMMENT_ID = re.compile(r"focusedCommentId=(\d+)")
-# Printed to stderr by set, show, and render, which every session runs, so a session working
-# from older skill text still sees it.
-PICKUP_REMINDER = ("Reminder: pick up the queue page's decisions first (jira-ticket-flow queue step 0). "
-                   "The user may already have approved, posted, or finished these rows on the page; "
-                   "a row the page shows as posted needs no post. Publish only a page rendered after "
-                   "the last publish, and save its render id to meta/render.")
-ALREADY = {"approve": "approved", "reject": "rejected", "posted": "posted", "done": "posted"}  # skip these quietly
-ALLOWED_FROM = {"approve": ("pending", "approved"), "reject": ("pending", "approved"), "posted": ("approved",),
-                "applying": ("pending", "approved"), "done": ("pending", "approved")}  # page action: item states it fits
-# A "done" or "applying" on a row still in the queue is taken from any state, before these
-# are checked (the page may have changed Jira); their entries above mark them as known actions.
+NEW_KEY = re.compile(r"^NEW-\d+$")
+# Jira returns a body as HTML when it holds media, mentions, panels, and the like; the
+# page can't edit those without dropping them. Same test as isRich() in queue_page.js.
+RICH = re.compile(r"</?(p|div|span|a|img|table|ul|ol|li|h[1-6]|br|pre|code|strong|em)\b[^>]*>", re.I)
+
+
+class Refused(Exception):
+    """A draft the page couldn't finish; the message says why."""
 
 
 class QueueError(Exception):
-    """A request the queue can't carry out, such as an unknown id or an unreadable input;
-    main prints its message and exits."""
+    """Input or files this script can't use; main() ends with the message, no traceback."""
 
 
 def now() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def age_days(stamp: str) -> float:
-    return (dt.datetime.now().astimezone() - dt.datetime.fromisoformat(stamp)).total_seconds() / 86400
-
-
-def load() -> dict:
-    if not QUEUE.exists():
-        return {"next_id": 1, "items": []}
-    queue = json.loads(QUEUE.read_text(encoding="utf-8"))
-    for item in queue["items"]:
-        item.setdefault("drafted", item["updated"])  # rows the personal copy queued before the draft stamp
-    return queue
-
-
-def save(queue: dict) -> None:
-    queue["items"] = [i for i in queue["items"]
-                      if i["state"] in OPEN_STATES or age_days(i["updated"]) <= KEEP_CLOSED_DAYS]
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = QUEUE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(queue, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(QUEUE)
-
-
-def add(queue: dict, drafts: list[dict]) -> tuple[list[int], list[int]]:
-    """Return the ids added or replaced, and the ids skipped because they are already approved.
-    Raises QueueError on a draft with nothing to do, before anything is saved."""
-    ids, kept = [], []
-    for draft in drafts:
-        if not draft.get("ticket") or not any(draft.get(k) for k in ("comment", "status_to", "new_ticket", "fields")):
-            raise QueueError(f"draft needs a ticket and a comment, status_to, new_ticket, or fields: {draft}")
-        fields = {k: draft.get(k) for k in ITEM_FIELDS}
-        fields["flags"] = fields["flags"] or []
-        key = (fields["ticket"], fields["source"], fields["moment"])
-        match = next((i for i in queue["items"] if i["state"] in OPEN_STATES
-                      and (i["ticket"], i["source"], i["moment"]) == key), None)
-        if match and match["state"] == "approved":
-            kept.append(match["id"])
-            continue
-        if match:
-            if any(match.get(k) != v for k, v in fields.items()):  # the same draft again changes nothing
-                stamp = now()
-                match.update(fields, updated=stamp, drafted=stamp)
-            ids.append(match["id"])
-            continue
-        stamp = now()
-        item = {"id": queue["next_id"], **fields, "state": "pending",
-                "created": stamp, "updated": stamp, "drafted": stamp, "result": ""}
-        queue["next_id"] += 1
-        queue["items"].append(item)
-        ids.append(item["id"])
-    return ids, kept
-
-
-def set_state(queue: dict, ids: list[int], state: str, result: str, comment: str | None,
-              comment_only: bool = False) -> None:
-    """Raises QueueError on an unknown id, or --comment-file with several ids, before anything changes."""
-    found = {i["id"]: i for i in queue["items"]}
-    missing = [n for n in ids if n not in found]
-    if missing:
-        raise QueueError(f"no queue items numbered {missing}")
-    if comment is not None and len(ids) != 1:
-        raise QueueError("--comment-file applies to one item at a time")
-    for n in ids:
-        stamp = now()
-        found[n].update(state=state, result=result or found[n]["result"], updated=stamp)
-        if comment is not None:
-            found[n].update(comment=comment, drafted=stamp)
-        if comment_only:
-            found[n].update(status_from=None, status_to=None, fields=None, drafted=stamp)
-
-
-def read_decisions(path: Path) -> list:
-    """Read db_list output: one JSON object per line, each with the document's data under "data"."""
-    try:
-        text = path.read_text(encoding="utf-8").strip()
-        records = json.loads(text) if text.startswith("[") else [json.loads(line) for line in text.splitlines() if line.strip()]
-    except (OSError, ValueError) as err:  # ValueError covers bad JSON and bytes that aren't UTF-8
-        raise QueueError(f"could not read decisions from {path}: {err}") from None
-    return [r.get("data") if isinstance(r, dict) and "data" in r else r for r in records]
-
-
-def draft_stamp(item: dict) -> str:
-    """When the row's draft last changed. Page decisions carry it as item_updated, so a
-    state change (approved, posted) never turns a decision stale; a new draft does.
-    Items queued before "drafted" existed (the personal copy's queue.json) fall back to "updated"."""
-    return item.get("drafted") or item["updated"]
-
-
-def stale_reason(item: dict | None, decision: dict) -> str:
-    if item is None:
-        return "no such item in the queue"
-    if decision.get("item_updated") != draft_stamp(item):
-        return "the draft changed after this decision"
-    if decision["action"] == "posted" and decision.get("approved") is True and item["state"] == "pending" \
-            and item.get("comment"):
-        return ""  # approved on the page and posted without Claude in between
-    if item["state"] not in ALLOWED_FROM[decision["action"]]:
-        return f"item is {item['state']}"
-    return ""
-
-
-def new_wording(item: dict, comment: str | None) -> bool:
-    """Whether a page approval carries wording other than the row's comment."""
-    return comment is not None and comment.strip() != (item.get("comment") or "").strip()
-
-
-def done_notes(item: dict, decision: dict) -> list[str]:
-    """What to check on a row the page applied in Jira after Claude closed or redrafted it.
-    Read before the row is recorded as posted."""
-    found = []
-    if item["state"] == "failed":
-        found.append(f"Claude had marked this row failed ({item['result']}), then the page applied it in Jira")
-    elif item["state"] == "rejected":
-        found.append("this row was rejected, but the page applied it in Jira; undo it there if that wasn't meant")
-    if decision.get("item_updated") != draft_stamp(item):
-        found.append("the draft changed after the page applied it in Jira; check the row")
-    return found
-
-
-def interrupted_entry(n: int, item: dict, key: object) -> dict:
-    """An interrupted row as step 0 reports it. A ticket key the page sent stays created_key only
-    when it is in the row's new-ticket project. Any other ticket key (perhaps from before a
-    redraft) comes back as unverified_key, and anything that isn't a ticket key is dropped
-    unrepeated; both carry a note, so Claude checks Jira before creating anything."""
-    entry = {"id": n}
-    if key is None or key == "":
-        return entry
-    match = TICKET_KEY.match(key) if isinstance(key, str) else None
-    if not match:
-        entry["note"] = "the page sent something that isn't a ticket key; check Jira for a ticket it made"
-        return entry
-    new_ticket = item.get("new_ticket")
-    if isinstance(new_ticket, dict) and match.group(1) == new_ticket.get("project"):
-        entry["created_key"] = key
-    else:
-        entry["unverified_key"] = key
-        entry["note"] = f"{key} is not in this row's new-ticket project; check it in Jira before using it"
-    return entry
-
-
-def apply_decisions(queue: dict, decisions: list) -> dict:
-    """Apply page decisions that still fit the queue. Edited wording, rows with no
-    comment, and "posted" claims are only reported: Claude checks and carries them out.
-    "done" means the page verified and applied the row in Jira itself: it is recorded
-    as posted, even when Claude rejected, failed, or redrafted the row meanwhile, with a
-    note saying which. "applying" means the page started and did not finish: reported only,
-    with the key of any ticket it had created, whatever happened to the row meanwhile."""
-    report = {"applied": [], "edited": [], "ready": [], "claimed_posted": [], "done": [],
-              "interrupted": [], "stale": []}
-    items = {i["id"]: i for i in queue["items"]}
-    for decision in decisions:
-        if not isinstance(decision, dict):
-            report["stale"].append({"id": None, "reason": "malformed decision"})
-            continue
-        n, action, comment = decision.get("id"), decision.get("action"), decision.get("comment")
-        result, notes = decision.get("result", ""), decision.get("notes", [])
-        if type(n) is not int or action not in ALLOWED_FROM or \
-                not (comment is None or isinstance(comment, str)) or not isinstance(result, str) or \
-                not (isinstance(notes, list) and all(isinstance(x, str) for x in notes)):
-            report["stale"].append({"id": n if type(n) is int else None, "reason": "malformed decision"})
-            continue
-        item = items.get(n)
-        if item is not None and item["state"] == ALREADY.get(action) and not (action == "approve" and new_wording(item, comment)):
-            continue  # already true, recorded by Claude or an earlier pickup
-        if action == "done" and item is not None:
-            # The page changed Jira: record what Jira now holds, whatever happened to the row meanwhile.
-            report["done"].append({"id": n, "result": result, "notes": notes + done_notes(item, decision)})
-            item.update(state="posted", result=result, updated=now())
-            continue
-        if action == "applying" and item is not None:
-            # The page may have changed Jira: report it, and any ticket it made, whatever happened to the row.
-            report["interrupted"].append(interrupted_entry(n, item, decision.get("created_key")))
-            continue
-        reason = stale_reason(item, decision)
-        if reason:
-            report["stale"].append({"id": n, "reason": reason})
-        elif action == "reject":
-            item.update(state="rejected", updated=now())
-            report["applied"].append({"id": n, "state": "rejected"})
-        elif action == "posted":
-            if item["state"] == "pending":  # approved on the page first; record the approval
-                item.update(state="approved", updated=now())
-            report["claimed_posted"].append(n)
-        elif new_wording(item, comment):
-            report["edited"].append({"id": n, "comment": comment.strip()})
-        elif not item.get("comment"):
-            report["ready"].append(n)
-        else:
-            item.update(state="approved", updated=now())
-            report["applied"].append({"id": n, "state": "approved"})
-    return report
-
-
-def change_text(item: dict) -> str:
-    parts = []
-    if item.get("new_ticket"):
-        parts.append("new ticket")
-    if item.get("status_to"):
-        parts.append(f"{item.get('status_from') or '?'} -> {item['status_to']}")
-    if item.get("fields"):
-        parts.append("fields: " + ", ".join(item["fields"]))
-    if item.get("comment"):
-        parts.append("comment")
-    return ", ".join(parts)
-
-
-def list_items(queue: dict, state: str | None) -> str:
-    rows = [i for i in queue["items"] if state is None or i["state"] == state]
-    if not rows:
-        return "Queue is empty." if state is None else f"No {state} items."
-    lines = ["| # | Ticket | Change | From | Flags | State |", "|---|---|---|---|---|---|"]
-    for i in rows:
-        title = f" {i['title']}" if i.get("title") else ""
-        lines.append(f"| {i['id']} | {i['ticket']}{title} | {change_text(i)} | "
-                     f"{i.get('source') or ''}:{i.get('moment') or ''} | {'; '.join(i['flags'])} | {i['state']} |")
-    return "\n".join(lines)
-
-
-def jira_base(config: dict) -> str:
-    return f"https://{config['jira_site']}/browse/"
+def page_config(config: dict) -> dict:
+    """What the page needs from the settings, with a hash so prepare rewrites it only on change."""
+    site = config.get("jira_site") or ""
+    projects = {key: {"flow": list(p.get("flow") or [])} for key, p in (config.get("projects") or {}).items()}
+    body = {"site": site, "base": f"https://{site}/browse/" if site else "", "projects": projects}
+    body["hash"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+    return body
 
 
 def account_id(value: object) -> str | None:
@@ -362,81 +140,252 @@ def account_id(value: object) -> str | None:
     return None
 
 
-def page_fields(item: dict) -> dict | None:
-    """The row's field edits in the form the page applies, or None if any needs Claude:
-    a field outside PAGE_FIELDS, a malformed value, or a missing base (labels need none,
-    since the page only adds labels)."""
-    fields, base = item.get("fields") or {}, item.get("base") or {}
-    if not isinstance(fields, dict) or not isinstance(base, dict):
-        return None
+def text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def check_fields(draft: dict) -> None:
+    fields, base = draft.get("fields"), draft.get("base") or {}
+    if not isinstance(fields, dict) or not fields or not isinstance(base, dict):
+        raise Refused("fields must be a non-empty object and base an object")
     for name, value in fields.items():
         if name not in PAGE_FIELDS:
-            return None
+            raise Refused(f"the page can't edit {name}; only {', '.join(PAGE_FIELDS)}. Give the user the change to make in Jira by hand")
         if name == "labels":
-            if not (isinstance(value, list) and value and all(isinstance(x, str) and x for x in value)):
-                return None
+            if not (isinstance(value, list) and value and all(text(x) for x in value)):
+                raise Refused("labels must be a non-empty list of names (the page only adds labels)")
             continue
         if name not in base:
-            return None
+            raise Refused(f"{name} needs its live value in base, as getJiraIssue returns it now")
         if name == "assignee":
             if not account_id(value) or not (base[name] is None or account_id(base[name])):
-                return None
-        elif not (isinstance(value, str) and value.strip() and isinstance(base[name], str)):
-            return None
-    return {"set": fields, "base": {k: v for k, v in base.items() if k in fields}}
+                raise Refused('assignee and its base must be {"accountId": "..."} (base may be null)')
+            continue
+        if not text(value) or not isinstance(base[name], str):
+            raise Refused(f"{name} and its base must be text")
+        if RICH.search(base[name]):
+            raise Refused(f"the ticket's {name} has rich content (images, mentions, or panels) that the edit would drop. "
+                          "Give the user the change to make in Jira by hand")
 
 
-def page_new_ticket(item: dict, config: dict) -> dict | None:
-    """The row's new ticket in the strict shape the page creates, or None to leave it to Claude."""
-    ticket = item.get("new_ticket")
+def check_new_ticket(draft: dict, config: dict) -> None:
+    ticket = draft["new_ticket"]
+    if not NEW_KEY.match(draft["ticket"]):
+        raise Refused('a new ticket row needs "ticket": "NEW-n"')
+    if draft.get("comment") or draft.get("status_to") or draft.get("fields"):
+        raise Refused("a new ticket row carries no comment, status move, or field edits; queue those as their own rows once it exists")
     if not isinstance(ticket, dict) or not set(ticket) <= NEW_TICKET_KEYS:
-        return None
-    if ticket.get("project") not in config["projects"]:
-        return None
-    if not all(isinstance(ticket.get(k), str) and ticket[k].strip() for k in ("type", "summary", "description")):
-        return None
+        raise Refused(f"new_ticket takes only {', '.join(sorted(NEW_TICKET_KEYS))}")
+    if ticket.get("project") not in (config.get("projects") or {}):
+        raise Refused(f"new_ticket project {ticket.get('project')!r} isn't in the settings")
+    for key in ("type", "summary", "description"):
+        if not text(ticket.get(key)):
+            raise Refused(f"new_ticket needs {key}")
+    if RICH.search(ticket["description"]):
+        raise Refused("new_ticket description must be plain text or Markdown, not HTML")
     labels = ticket.get("labels", [])
-    if not (isinstance(labels, list) and all(isinstance(x, str) and x for x in labels)):
-        return None
+    if not (isinstance(labels, list) and all(text(x) for x in labels)):
+        raise Refused("new_ticket labels must be a list of names")
     if "assignee" in ticket and not account_id(ticket["assignee"]):
-        return None
+        raise Refused('new_ticket assignee must be {"accountId": "..."}')
     if "parent" in ticket and not TICKET_KEY.match(str(ticket["parent"])):
-        return None
-    if ticket.get("links"):
-        return None  # links need a generic write the page isn't granted; Claude makes the row
-    return ticket
+        raise Refused("new_ticket parent must be a ticket key")
+    links = ticket.get("links", [])
+    if not isinstance(links, list):
+        raise Refused("new_ticket links must be a list")
+    for link in links:
+        if not (isinstance(link, dict) and {"type", "inward", "outward"} <= set(link) <= {"type", "inward", "outward", "wording"}
+                and text(link["type"]) and isinstance(link.get("wording", ""), str)):
+            raise Refused('each link is {"type", "inward", "outward", "wording"}')
+        ends = [str(link["inward"]), str(link["outward"])]
+        other = [e for e in ends if e != "NEW"]
+        if len(other) != 1 or not (TICKET_KEY.match(other[0]) or NEW_KEY.match(other[0])) or other[0] == draft["ticket"]:
+            raise Refused('one end of each link is "NEW" (this ticket); the other is a ticket key or another row\'s NEW-n')
 
 
-def auto_spec(item: dict, config: dict) -> dict | None:
-    """What the page may do in Jira itself for this row, or None to leave it to Claude:
-    verify a posted comment, create a new ticket without links, apply field edits,
-    and make a status move along the project's flow. Never post a comment."""
-    if item["flags"]:
-        return None
-    new_ticket = None
-    if item.get("new_ticket"):
-        new_ticket = page_new_ticket(item, config)
-        if not new_ticket or item.get("comment") or item.get("status_to") or item.get("fields"):
-            return None
-        project = config["projects"][new_ticket["project"]]
+def check(draft: dict, config: dict) -> dict:
+    """The draft, normalised, if the page can finish it; otherwise raise Refused with the reason."""
+    if not isinstance(draft, dict):
+        raise Refused("a draft is a JSON object")
+    unknown = set(draft) - DRAFT_KEYS
+    if unknown:
+        raise Refused(f"unknown keys: {', '.join(sorted(unknown))}")
+    if not text(draft.get("ticket")):
+        raise Refused("a draft needs a ticket")
+    if not any(draft.get(k) for k in ("comment", "status_to", "new_ticket", "fields")):
+        raise Refused("a draft needs a comment, status_to, new_ticket, or fields")
+    for key in ("title", "repo", "source", "moment", "status_from", "status_to", "comment", "plan"):
+        if draft.get(key) is not None and not isinstance(draft[key], str):
+            raise Refused(f"{key} must be text")
+    flags = draft.get("flags") or []
+    if not (isinstance(flags, list) and all(text(f) for f in flags)):
+        raise Refused("flags must be a list of sentences")
+    if draft.get("new_ticket"):
+        check_new_ticket(draft, config)
     else:
-        match = TICKET_KEY.match(item.get("ticket") or "")
-        project = config["projects"].get(match.group(1)) if match else None
-        if not project:
-            return None
-    fields = None
-    if item.get("fields"):
-        fields = page_fields(item)
-        if not fields:
-            return None
-    flow = project["flow"]
-    if item.get("status_to") and item["status_to"] not in flow:
+        match = TICKET_KEY.match(draft["ticket"])
+        if not match:
+            raise Refused(f"{draft['ticket']!r} isn't a ticket key")
+        if draft.get("status_to") or draft.get("fields"):
+            project = (config.get("projects") or {}).get(match.group(1))
+            if not project:
+                raise Refused(f"{match.group(1)} isn't in the settings, so only a comment can be queued on {draft['ticket']}")
+            if draft.get("others_ticket"):
+                raise Refused(f"{draft['ticket']} is someone else's ticket: queue the comment alone")
+            if draft.get("status_to") and draft["status_to"] not in (project.get("flow") or []):
+                raise Refused(f"{draft['status_to']} isn't in {match.group(1)}'s flow. Give the user the move to make in Jira by hand")
+        if draft.get("fields"):
+            check_fields(draft)
+    return {"ticket": draft["ticket"].strip(), "title": draft.get("title") or "", "repo": draft.get("repo") or "",
+            "source": draft.get("source") or "", "moment": draft.get("moment") or "",
+            "status_from": draft.get("status_from") or None, "status_to": draft.get("status_to") or None,
+            "comment": (draft.get("comment") or "").strip(), "new_ticket": draft.get("new_ticket") or None,
+            "fields": draft.get("fields") or None,
+            "base": {k: v for k, v in (draft.get("base") or {}).items() if k in (draft.get("fields") or {})} or None,
+            "flags": flags, "others_ticket": bool(draft.get("others_ticket")), "plan": draft.get("plan") or ""}
+
+
+def check_all(drafts: list, config: dict) -> tuple[list[dict], list[str]]:
+    checked, refusals = [], []
+    for n, draft in enumerate(drafts, 1):
+        try:
+            checked.append(check(draft, config))
+        except Refused as err:
+            label = draft.get("ticket") if isinstance(draft, dict) else None
+            refusals.append(f"draft {n} ({label or 'no ticket'}): {err}")
+    return checked, refusals
+
+
+def read_db(path: Path) -> dict:
+    """The db reads Claude saved: {"rows": [...], "choices": [...], "meta": [...]}, each a list of
+    documents as db_list or db_query gives them ({"id", "data", "version", ...}). A missing key is
+    an empty collection."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        raise QueueError(f"could not read the db reads from {path}: {err}") from None
+    if not isinstance(raw, dict):
+        raise QueueError(f"{path} must hold a JSON object of collections")
+    out = {}
+    for name in ("rows", "choices", "meta"):
+        docs = {}
+        for doc in raw.get(name) or []:
+            if isinstance(doc, dict) and "id" in doc and isinstance(doc.get("data"), dict):
+                docs[str(doc["id"])] = {"data": doc["data"], "version": doc.get("version")}
+        out[name] = docs
+    return out
+
+
+def decision_for(db: dict, row: dict) -> dict | None:
+    """The row's decision if it is for the row's current draft; a stale one counts as none."""
+    found = db["choices"].get(str(row["id"]))
+    if not found or found["data"].get("item_updated") != row.get("drafted"):
         return None
-    # A pending row with a comment is acted on only after Approve on the page moves it to
-    # "to post" and the user marks the comment posted; the page script enforces that.
-    return {"key": item["ticket"], "flow": flow, "status_from": item.get("status_from"),
-            "status_to": item.get("status_to"), "comment": item.get("comment") or "",
-            "fields": fields, "new_ticket": new_ticket, "created": item["created"]}
+    return found["data"]
+
+
+def write(op: str, path: str, data: dict | None = None, version: int | None = None) -> dict:
+    out = {"op": op, "path": path}
+    if data is not None:
+        out["data"] = data
+    if version is not None:
+        out["ifVersion"] = version
+    return out
+
+
+def prepare(db: dict, drafts: list[dict], config: dict) -> tuple[list[dict], dict]:
+    """The db_write ops that queue the checked drafts, and a report. A pending row with the
+    same ticket, source, and moment is replaced in place and keeps its number; one the user has
+    approved (or the page is applying) is left alone; a closed one gets a new row."""
+    ops, report = [], {"queued": [], "replaced": [], "unchanged": [], "kept_decided": []}
+    stamp = now()
+    nxt = db["meta"].get("next")
+    number = int(nxt["data"]["value"]) if nxt else 1 + max((int(i) for i in db["rows"]), default=0)
+    for draft in drafts:
+        key = (draft["ticket"], draft["source"], draft["moment"])
+        match = None
+        for doc in db["rows"].values():
+            row = doc["data"]
+            if (row.get("ticket"), row.get("source"), row.get("moment")) != key or row.get("logged"):
+                continue
+            decision = decision_for(db, row)
+            if decision is None or decision.get("action") in OPEN_ACTIONS:
+                match = (doc, decision)
+        body = {k: draft[k] for k in ("status_from", "status_to", "comment", "new_ticket", "fields", "base",
+                                      "flags", "others_ticket")}
+        index = {k: draft[k] for k in ("ticket", "title", "repo", "source", "moment", "plan")}
+        if match and match[1] is not None:
+            report["kept_decided"].append(match[0]["data"]["id"])
+            continue
+        if match:
+            doc = match[0]
+            row = doc["data"]
+            if row.get("body_hash") == body_hash(body) and all(row.get(k) == v for k, v in index.items()):
+                report["unchanged"].append(row["id"])
+                continue
+            version = int(row.get("draft_version") or 1)
+            new_row = {**row, **index, "drafted": stamp, "draft_version": version + 1, "body_hash": body_hash(body)}
+            ops.append(write("set", f"rows/{row['id']}", new_row, doc["version"]))
+            ops.append(write("set", f"drafts/{row['id']}", {"id": row["id"], "drafted": stamp, **body}, version))
+            report["replaced"].append(row["id"])
+            continue
+        row = {"id": number, **index, "created": stamp, "drafted": stamp, "draft_version": 1,
+               "body_hash": body_hash(body), "logged": False}
+        ops.append(write("set", f"rows/{number}", row))
+        ops.append(write("set", f"drafts/{number}", {"id": number, "drafted": stamp, **body}))
+        report["queued"].append(number)
+        number += 1
+    if report["queued"]:
+        ops.append(write("set", "meta/next", {"value": number}, nxt["version"] if nxt else None))
+    wanted = page_config(config)
+    live = db["meta"].get("config")
+    if not live or live["data"].get("hash") != wanted["hash"]:
+        ops.append(write("set", "meta/config", wanted, live["version"] if live else None))
+    return ops, report
+
+
+def body_hash(body: dict) -> str:
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def age_days(stamp: str) -> float:
+    when = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    return (dt.datetime.now(dt.timezone.utc) - when).total_seconds() / 86400
+
+
+def status(db: dict) -> dict:
+    """Open rows, finished rows not yet logged in their plan, and the ops to run after logging
+    (mark them logged) and to prune logged rows closed more than KEEP_CLOSED_DAYS ago."""
+    report = {"open": [], "to_log": [], "log_ops": [], "prune_ops": []}
+    for key, doc in sorted(db["rows"].items(), key=lambda kv: int(kv[0])):
+        row = doc["data"]
+        found = db["choices"].get(key)
+        decision = found["data"] if found else None
+        stale = bool(decision) and decision.get("item_updated") != row.get("drafted")
+        action = None if stale or decision is None else decision.get("action")
+        line = {"id": row["id"], "ticket": row.get("ticket"), "title": row.get("title"),
+                "source": row.get("source"), "moment": row.get("moment"), "plan": row.get("plan")}
+        if action not in CLOSED_ACTIONS:
+            line["state"] = "decide again" if stale else {"approve": "approved", "applying": "interrupted"}.get(action, "pending")
+            report["open"].append(line)
+            continue
+        if not row.get("logged"):
+            line.update(outcome={"done": "posted", "reject": "rejected", "failed": "failed"}[action],
+                        at=decision.get("at"), result=decision.get("result", ""), notes=decision.get("notes", []),
+                        reason=decision.get("reason", ""), comment=decision.get("comment"),
+                        created_key=decision.get("created_key"))
+            report["to_log"].append(line)
+            report["log_ops"].append(write("update", f"rows/{key}", {"logged": True}, doc["version"]))
+            continue
+        if decision.get("at") and age_days(decision["at"]) > KEEP_CLOSED_DAYS:
+            report["prune_ops"].append(write("delete", f"rows/{key}", None, doc["version"]))
+            report["prune_ops"].append(write("delete", f"drafts/{key}", None, int(row.get("draft_version") or 1)))
+            report["prune_ops"].append(write("delete", f"choices/{key}", None, found["version"]))
+    return report
+
+
+def batches(ops: list[dict]) -> list[list[dict]]:
+    return [ops[i:i + BATCH] for i in range(0, len(ops), BATCH)]
 
 
 def esc(value: object) -> str:
@@ -467,128 +416,15 @@ def page_asset(name: str) -> str:
     return text
 
 
-def ticket_link(key: str, base: str) -> str:
-    if base and key and "-" in key and not key.upper().startswith("NEW"):
-        return f'<a href="{esc(base + key)}">{esc(key)}</a>'
-    return esc(key)
-
-
-def result_html(result: str) -> str:
-    if result.startswith("https://"):
-        return f'<a href="{esc(result)}">posted comment</a>'
-    return esc(result)
-
-
-def item_html(item: dict, base: str, auto: bool) -> str:
-    flags = "".join(f'<li>{esc(f)}</li>' for f in item["flags"])
-    status = ""
-    if item.get("status_to"):
-        status = (f'<p class="move"><span>{esc(item.get("status_from") or "?")}</span>'
-                  f'<span class="arrow" aria-hidden="true">&rarr;</span>'
-                  f'<b>{esc(item["status_to"])}</b></p>')
-    new_ticket = f'<dl class="fields">{definition_rows(item["new_ticket"])}</dl>' if item.get("new_ticket") else ""
-    fields = ""
-    if item.get("fields"):
-        fields = f'<p class="meta">Field edits</p><dl class="fields">{definition_rows(item["fields"])}</dl>'
-    comment = f'<pre class="comment">{esc(item["comment"])}</pre>' if item.get("comment") else ""
-    plan = f'<p class="meta">Plan: {esc(item["plan"])}</p>' if item.get("plan") else ""
-    return f"""<article class="item{' flagged' if flags else ''}" data-id="{item['id']}" data-updated="{esc(draft_stamp(item))}" data-state="{esc(item['state'])}" data-comment="{'1' if item.get('comment') else ''}" data-ticket="{esc(item['ticket'])}" data-change="{esc(change_text(item))}">
-  <div class="num">{item['id']}</div>
-  <div class="body">
-    <h3>{ticket_link(item['ticket'], base)} <span>{esc(item.get('title'))}</span></h3>
-    <p class="meta">{esc(item.get('repo'))} · {esc(item.get('source'))} · {esc(item.get('moment'))} · drafted <span class="nw">{esc(draft_stamp(item)[:16].replace('T', ' '))}</span></p>
-    {status}{new_ticket}{fields}{comment}
-    {f'<ul class="flags">{flags}</ul>' if flags else ''}{plan}
-    {actions_html(item, auto)}
-  </div>
-</article>"""
-
-
-def definition_rows(mapping: dict) -> str:
-    return "".join(f"<dt>{esc(k)}</dt><dd>{esc(v if isinstance(v, str) else json.dumps(v))}</dd>"
-                   for k, v in mapping.items())
-
-
-def mark_posted_buttons(act: str, auto: bool) -> str:
-    """Mark posted, plus on an auto row the version that also applies the row in Jira."""
-    buttons = f'<button data-act="{act}" class="nojira">Mark posted</button>'
-    if auto:
-        buttons += '<button data-act="prepare" class="jira" hidden>Mark posted</button>'
-    return buttons
-
-
-def actions_html(item: dict, auto: bool) -> str:
-    """Decision controls; the page script shows them once the artifact db answers.
-    On an auto row, the .jira buttons replace the .nojira ones once the connector answers."""
-    has_comment = bool(item.get("comment"))
-    review_comment = item["state"] == "pending" and has_comment
-    if review_comment:
-        # Approve moves the card to "to post" on the page itself; Mark posted then finishes it.
-        buttons = ('<button data-act="approve" class="go">Approve</button><button data-act="reject">Reject</button>'
-                   '<button data-act="edit">Edit wording</button>')
-    elif item["state"] == "pending":
-        approve = '<button data-act="approve" class="go nojira">Approve</button>'
-        if auto:
-            approve += '<button data-act="prepare" class="go jira" hidden>Approve and apply in Jira</button>'
-        buttons = approve + '<button data-act="reject">Reject</button>'
-    elif has_comment:
-        buttons = ('<button data-act="copy" class="go">Copy comment</button>'
-                   f'{mark_posted_buttons("posted", auto)}<button data-act="reject">Reject</button>')
-    else:
-        buttons = '<button data-act="reject">Reject</button>'
-        if auto:  # approved in the chat or earlier on this page; nothing to post first
-            buttons = '<button data-act="prepare" class="go jira" hidden>Apply in Jira</button>' + buttons
-    editor = post = ""
-    if review_comment:
-        editor = ('<div class="editor" hidden><label>Wording to approve'
-                  f'<textarea rows="6">{esc(item["comment"])}</textarea></label>'
-                  '<p class="hint">No Restricted data (IT15): no account numbers, government IDs, '
-                  'health details, or credentials. Claude rechecks edited wording before it is shown for posting.</p>'
-                  '<div class="row"><button data-act="approve-edit" class="go">Approve with these words</button>'
-                  '<button data-act="cancel">Cancel</button></div></div>')
-        post = ('<div class="row post" hidden><button data-act="copy" class="go">Copy comment</button>'
-                f'{mark_posted_buttons("posted-here", auto)}</div>')
-    confirm = ""
-    if auto:
-        confirm = ('<div class="confirm" hidden><p>Apply now will:</p><ul></ul>'
-                   '<div class="row"><button data-act="apply-now" class="go">Apply now</button>'
-                   '<button data-act="cancel-apply">Cancel</button></div></div>')
-    return (f'<div class="actions" hidden><div class="row">{buttons}</div>{editor}</div>{post}{confirm}'
-            '<div class="decided" hidden><span></span><button data-act="retry" hidden>Try again</button>'
-            '<button data-act="undo">Undo</button><pre class="comment edited" hidden></pre></div>'
-            '<p class="err" role="alert" hidden></p>'
-            '<div class="row leave" hidden><button data-act="leave">Leave it for Claude</button></div>')
-
-
-def page_data(queue: dict, config: dict, auto: dict, render_id: str) -> str:
-    """JSON for the page script, safe inside a <script> element."""
-    claimed = sorted({m.group(1) for i in queue["items"] for m in COMMENT_ID.finditer(i.get("result") or "")})
-    data = {"render_id": render_id, "site": config["jira_site"], "base": jira_base(config),
-            "server": config["connector"], "auto": auto, "claimed_comments": claimed}
-    return json.dumps(data).replace("<", "\\u003c")
-
-
-def render(queue: dict, config: dict, render_id: str) -> str:
-    base = jira_base(config)
-    auto = {i["id"]: spec for i in queue["items"] if i["state"] in OPEN_STATES and (spec := auto_spec(i, config))}
-    pending = [i for i in queue["items"] if i["state"] == "pending"]
-    approved = [i for i in queue["items"] if i["state"] == "approved"]
-    closed = sorted((i for i in queue["items"] if i["state"] not in OPEN_STATES
-                     and age_days(i["updated"]) <= SHOW_CLOSED_DAYS),
-                    key=lambda i: i["updated"], reverse=True)
-    flagged = sum(1 for i in pending if i["flags"])
-    tickets = len({i["ticket"] for i in pending})
-    to_post = "\n".join(item_html(i, base, i["id"] in auto) for i in approved)
-    cards = "\n".join(item_html(i, base, i["id"] in auto) for i in pending)
-    closed_rows = "\n".join(
-        f"<tr><td class=\"n\">{i['id']}</td><td>{ticket_link(i['ticket'], base)}</td><td>{esc(change_text(i))}</td>"
-        f"<td>{esc(i['state'])}</td><td>{esc(i['updated'][:10])}</td><td>{result_html(i['result'])}</td></tr>"
-        for i in closed) or f'<tr id="log-empty"><td colspan="6">Nothing posted, rejected, or failed in the last {SHOW_CLOSED_DAYS} days.</td></tr>'
+def render(render_id: str, server: str) -> str:
+    """The page shell. Rows come from the db at view time, so this changes only with the page's code
+    or the connector's name, which the page needs before meta/config loads."""
+    data = json.dumps({"render_id": render_id, "server": server}).replace("<", "\\u003c")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jira update queue</title>
-<meta name="claude:search" content="A review queue of drafted Jira ticket updates: comments, status moves, field edits, and new tickets, each numbered. Approve, reject, or edit each draft on the page, copy approved comments, and mark them posted; on rows marked for it, status moves, field edits, and new tickets are made in Jira from the page, and Claude applies the other decisions later. Approved comments waiting to be posted come first, then pending drafts in full text, then a log of the last two weeks. A plain work list in The Signatry's colours and type under its wordmark, like a change review board.">
+<meta name="claude:search" content="A review queue of drafted Jira ticket updates: comments, status moves, field edits, and new tickets, each numbered. Every draft is decided and finished on this page: approve, reject, or edit it, copy an approved comment and mark it posted, and the page checks the comment is on the ticket and makes the row's status move, field edits, or new ticket in Jira after you confirm. Approved comments waiting to be posted come first, then pending drafts in full text, then a log. A plain work list in The Signatry's colours and type under its wordmark, like a change review board.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lora:wght@400&family=Mulish:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -596,102 +432,86 @@ def render(queue: dict, config: dict, render_id: str) -> str:
 <main class="band">
 <header class="brand">{logo_html()}</header>
 <h1>Jira update queue</h1>
-<p class="sub">Approve, reject, or edit each draft here, or by number in the Claude Code chat. A row finished here, applied in Jira or rejected, moves to the log at once; Claude catches up with it the next time it works the queue. Other decisions wait for Claude, or for you to ask it to apply them. Approved comments are posted in Jira by hand. When you mark one posted, the page checks it is on the ticket and, on rows that allow it, makes the row's other changes in Jira itself after you confirm. Rows with no comment can be approved and applied in one step. Claude makes the changes on rows the page can't. Updated <span class="nw">{esc(now()[:16].replace('T', ' '))}</span>.</p>
-<div class="counts">
-  <div class="hot"><b id="n-post">{len(approved)}</b>to post</div>
-  <div><b id="n-pending">{len(pending)}</b>pending</div>
-  <div><b>{tickets}</b>tickets</div>
-  <div><b>{flagged}</b>flagged</div>
-  <div><b id="n-closed" data-base="{len(closed)}">{len(closed)}</b>closed, {SHOW_CLOSED_DAYS} days</div>
-</div>
-<div class="bar"><p id="dbnote" aria-live="polite">Loading the approval controls.</p><button id="approve-all" hidden>Approve all unflagged</button></div>
-<h2>Waiting for you to post in Jira</h2>
-<div id="to-post">{to_post}</div>
-<p class="empty" id="post-empty"{' hidden' if approved else ''}>No approved comments are waiting to be posted.</p>
-<h2>Waiting for review</h2>
-<div id="review">{cards}</div>
-<p class="empty" id="review-empty"{' hidden' if pending else ''}>Nothing is waiting for review. New drafts appear here when Claude queues them.</p>
-<h2>Posted, rejected, or failed</h2>
+<p class="sub">Every draft is decided and finished here. Approve, reject, or edit it. Approved comments are posted in Jira by hand: copy one, post it, then click Mark posted, and the page checks it is on the ticket and makes the row's other changes after you confirm. Rows with no comment are approved and applied in one step. New drafts appear here as Claude queues them.</p>
+<nav class="counts" aria-label="Queue sections">
+  <button class="tile" id="go-post"><b id="n-post">0</b>to post</button>
+  <button class="tile" id="go-review"><b id="n-pending">0</b>pending</button>
+  <button class="tile" id="go-flagged"><b id="n-flagged">0</b>flagged</button>
+  <button class="tile" id="go-closed"><b id="n-closed">0</b>closed</button>
+</nav>
+<div class="bar"><p id="dbnote" aria-live="polite">Loading the queue.</p><button id="approve-all" hidden>Approve all unflagged</button></div>
+<div class="notice" id="done-note" role="status" hidden></div>
+<h2 id="h-post">Waiting for you to post in Jira</h2>
+<div id="to-post"></div>
+<p class="empty" id="post-empty">No approved comments are waiting to be posted.</p>
+<h2 id="h-review">Waiting for review</h2>
+<div id="review"></div>
+<p class="empty" id="review-empty">Nothing is waiting for review. New drafts appear here when Claude queues them.</p>
+<h2 id="h-log">Posted, rejected, or failed</h2>
 <div class="scroll"><table>
 <thead><tr><th>#</th><th>Ticket</th><th>Change</th><th>State</th><th>Date</th><th>Result</th></tr></thead>
-<tbody id="log">{closed_rows}</tbody></table></div>
+<tbody id="log"><tr id="log-empty"><td colspan="6">Nothing posted, rejected, or failed yet.</td></tr></tbody></table></div>
 </main>
-<script type="application/json" id="page-data">{page_data(queue, config, auto, render_id)}</script>
+<script type="application/json" id="page-data">{data}</script>
 <script>{page_asset("queue_page.js")}</script>
 </body></html>
 """
 
 
+def read_drafts() -> list:
+    try:
+        drafts = json.load(sys.stdin)
+    except ValueError as err:
+        raise QueueError(f"could not read the drafts from stdin: {err}") from None
+    return drafts if isinstance(drafts, list) else [drafts]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("add")
-    show = sub.add_parser("list")
-    show.add_argument("--state", choices=STATES)
-    mark = sub.add_parser("set")
-    mark.add_argument("ids", nargs="+", type=int)
-    mark.add_argument("--state", choices=STATES, required=True)
-    mark.add_argument("--result", default="")
-    mark.add_argument("--comment-file", type=Path,
-                      help="replace the item's comment with this file's text (the user's edited wording)")
-    mark.add_argument("--comment-only", action="store_true",
-                      help="drop the item's status move and field edits (the user approved the comment alone)")
-    one = sub.add_parser("show")
-    one.add_argument("id", type=int)
+    sub.add_parser("check")
+    prep = sub.add_parser("prepare")
+    prep.add_argument("--db", required=True, type=Path,
+                      help='JSON {"rows": [...], "choices": [...], "meta": [...]}: the db_query results for '
+                           "the drafts' tickets, their choices, and db_list of meta")
+    stat = sub.add_parser("status")
+    stat.add_argument("--db", required=True, type=Path,
+                      help='JSON {"rows": [...], "choices": [...]}: db_list of both collections')
     page = sub.add_parser("render")
     page.add_argument("--out", required=True, type=Path,
                       help="folder for index.html; outside ~/.claude, which publish_files refuses")
-    decide = sub.add_parser("apply")
-    decide.add_argument("--in", dest="infile", required=True, type=Path,
-                        help="db_list output for the artifact's decisions collection, saved to a file")
     args = parser.parse_args()
 
-    queue = load()
+    config = load_settings() if args.command != "status" else {}
     try:
-        run(args, queue)
+        run(args, config)
     except QueueError as err:
         sys.exit(str(err))
 
 
-def run(args: argparse.Namespace, queue: dict) -> None:
-    if args.command == "add":
-        try:
-            drafts = json.load(sys.stdin)
-        except ValueError as err:
-            raise QueueError(f"could not read the drafts from stdin: {err}") from None
-        ids, kept = add(queue, drafts if isinstance(drafts, list) else [drafts])
-        save(queue)
-        print("queued:", " ".join(map(str, ids)))
-        if kept:
-            print("already approved, left unchanged:", " ".join(map(str, kept)))
-    elif args.command == "list":
-        print(list_items(queue, args.state))
-    elif args.command == "set":
-        comment = args.comment_file.read_text(encoding="utf-8").strip() if args.comment_file else None
-        set_state(queue, args.ids, args.state, args.result, comment, args.comment_only)
-        save(queue)
-        print(f"set {' '.join(map(str, args.ids))} to {args.state}")
-        print(PICKUP_REMINDER, file=sys.stderr)
-    elif args.command == "show":
-        item = next((i for i in queue["items"] if i["id"] == args.id), None)
-        if item is None:
-            raise QueueError(f"no queue item numbered {args.id}")
-        print(item.get("comment") or "")
-        print(PICKUP_REMINDER, file=sys.stderr)
+def run(args: argparse.Namespace, config: dict) -> None:
+    if args.command in ("check", "prepare"):
+        checked, refusals = check_all(read_drafts(), config)
+        if refusals:
+            print("The page couldn't finish these drafts; reshape them and run again:", file=sys.stderr)
+            print("\n".join(refusals), file=sys.stderr)
+            sys.exit(1)
+        if args.command == "check":
+            print(f"ok: {len(checked)} draft{'s' if len(checked) != 1 else ''}")
+            return
+        ops, report = prepare(read_db(args.db.expanduser()), checked, config)
+        print(json.dumps({"report": report, "db_write_calls": batches(ops)}, indent=2))
+    elif args.command == "status":
+        report = status(read_db(args.db.expanduser()))
+        report["log_ops"], report["prune_ops"] = batches(report["log_ops"]), batches(report["prune_ops"])
+        print(json.dumps(report, indent=2))
     elif args.command == "render":
         out = args.out.expanduser() / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
-        config = load_settings()
-        render_id = f"{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%S%f}-{secrets.token_hex(4)}"  # sorts by time; see current() in assets/queue_page.js
-        out.write_text(render(queue, config, render_id), encoding="utf-8")
+        render_id = f"{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%S%f}-{secrets.token_hex(4)}"  # sorts by time; see current() in queue_page.js
+        out.write_text(render(render_id, config["connector"]), encoding="utf-8")
         print(out)
         print("render id:", render_id)
-        print(PICKUP_REMINDER, file=sys.stderr)
-    elif args.command == "apply":
-        report = apply_decisions(queue, read_decisions(args.infile.expanduser()))
-        if report["applied"] or report["done"] or report["claimed_posted"]:
-            save(queue)
-        print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
