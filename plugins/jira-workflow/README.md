@@ -1,8 +1,8 @@
 # jira-workflow
 
-Two Claude Code skills that keep Jira tickets in step with the work on them. Claude drafts the updates and queues them on a private review page. A person approves each one and posts the comments by hand. Approved status moves, field edits, and new tickets are made after that.
+Two Claude Code skills that keep Jira tickets in step with the work on them. Claude drafts the updates into a private review page, the Jira update queue, and stops there. On that page the person approves, rejects, or edits each one and posts the comments by hand; the page then checks each post and makes the approved status moves, field edits, and new tickets through their own Atlassian connector.
 
-- `skills/jira-ticket-flow`: drafts ticket updates at fixed moments (work started, plan agreed, progress, a question for a teammate, a decision, split, blocked, done), keeps the review queue and its page, and runs a drift check across Jira, GitHub, and plan notes.
+- `skills/jira-ticket-flow`: drafts ticket updates at fixed moments (work started, plan agreed, progress, a question for a teammate, a decision, split, blocked, done), queues them on the review page, records what the page finished in plan notes, and runs a drift check across Jira, GitHub, and plan notes.
 - `skills/jira-pr-sync`: drafts a comment and a forward status move for each pull request that opened, merged, or closed.
 - `rules/jira-rules.md`: the always-on rules these skills assume, given to Claude at each session start by `hooks/session_start.py`.
 
@@ -16,7 +16,7 @@ Each person's settings live in `~/.claude/state/jira-ticket-flow/settings.json`,
 
 ## Requirements
 
-Claude Code with the Atlassian connector, the GitHub CLI (`gh`) signed in, and Python 3. The review page also needs the claude-artifacts connector. Without `git` and `gh` on the PATH, the session-start hook stays silent: no rules and no setup offer.
+Claude Code with the Atlassian and claude-artifacts connectors, the GitHub CLI (`gh`) signed in, and Python 3. The queue lives in the review page's database, so without claude-artifacts nothing can be queued: Claude gives each update as a change to make in Jira by hand. Without `git` and `gh` on the PATH, the session-start hook stays silent: no rules and no setup offer.
 
 ## Build and upload
 
@@ -34,7 +34,7 @@ On the first upload, check that it accepts the `argument-hint` key both SKILL.md
 
 ## Updating
 
-Raise `version` in `.claude-plugin/plugin.json`, commit, build the zip as above, and have an Owner upload it over the old one. Each person's settings, queue, and queue page live outside the plugin (`~/.claude/state/jira-ticket-flow/` and their claude.ai account), so an update keeps them.
+Raise `version` in `.claude-plugin/plugin.json`, commit, build the zip as above, and have an Owner upload it over the old one. Each person's settings, queue, and queue page live outside the plugin (`~/.claude/state/jira-ticket-flow/` and the queue page's own database in their claude.ai account), so an update keeps them. A new version that changes the page's code reaches each person when Claude next publishes their page.
 
 Every uploaded version is kept, and members get the one marked Current: to roll back, mark the previous version Current. A file can't be removed from past versions without deleting the plugin and adding it again, so check the zip listing before every upload.
 
@@ -42,6 +42,6 @@ Every uploaded version is kept, and members get the one marked Current: to roll 
 
 Removing the plugin leaves three things behind:
 
-- **The state folder**, `~/.claude/state/jira-ticket-flow/`: `settings.json`, `queue.json`, `artifact.json`, and `setup-declined` if setup was turned down. Delete the folder to remove them.
-- **The queue page**, an artifact in the person's claude.ai account (its link is in `artifact.json`). It can still change Jira through their Atlassian connector when opened, so delete it in claude.ai.
+- **The state folder**, `~/.claude/state/jira-ticket-flow/`: `settings.json`, `artifact.json`, and `setup-declined` if setup was turned down. Delete the folder to remove them.
+- **The queue page**, an artifact in the person's claude.ai account (its link is in `artifact.json`), with the queue in its database. It can still change Jira through their Atlassian connector when opened, so delete it in claude.ai.
 - **Comments and changes already made in Jira**, which stay as they are.
