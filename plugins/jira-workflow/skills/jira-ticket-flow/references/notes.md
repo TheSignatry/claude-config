@@ -10,10 +10,10 @@ Plans live at `{notes folder}/{project}/Plans/YYYY-MM-DD - {KEY} {Title}.md`, in
 
 ## Finding a ticket's plan
 
-Search every `{notes folder}/*/Plans/*.md`, in this order, and stop at the first that gives exactly one plan:
+The ticket is the row's `ticket`. For a `NEW-n` row, it is the ticket the new one comes from: the other end of its link, or else its `parent`. Search every `{notes folder}/*/Plans/*.md`, in this order, and stop at the first that gives exactly one plan:
 
 1. the queue row's `plan`;
-2. a plan whose `branches` holds the current branch;
+2. a plan whose `branches` holds the current branch and whose `jira` holds that ticket's URL. PR sync covers every ticket, whatever branch is checked out, so the branch alone never decides;
 3. a plan whose `jira` holds that ticket's URL and nothing else. Match the whole URL, so `PROJ-12` never matches `PROJ-123`. Plans that list several tickets (a release or an epic) never match this way.
 
 If none matches, or more than one does, ask the user which plan it is. Never guess.
