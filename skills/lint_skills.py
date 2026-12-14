@@ -633,16 +633,23 @@ def lint_skill(skill_dir, schema, allowlist=None):
                 )
             )
 
-    for file_path in sorted(skill_dir.rglob("*")):
-        if not file_path.is_file() or file_path.suffix.lower() not in TEXT_EXTS:
+    issues.extend(scan_files(skill_dir, TEXT_EXTS))
+    return issues
+
+
+def scan_files(folder, extensions, prefix=""):
+    """The Restricted-data scan (IT15) of every UTF-8 file under folder whose suffix is in
+    extensions, as CRITICAL issues naming each file from folder's parent, after prefix."""
+    issues = []
+    for file_path in sorted(folder.rglob("*")):
+        if not file_path.is_file() or file_path.suffix.lower() not in extensions:
             continue
         try:
             content = file_path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        for path, lineno, rule in scan_restricted_data(file_path.relative_to(skill_dir.parent), content):
-            issues.append((SEVERITY_CRITICAL, f"{path}:{lineno}: {rule}"))
-
+        for path, lineno, rule in scan_restricted_data(file_path.relative_to(folder.parent), content):
+            issues.append((SEVERITY_CRITICAL, f"{prefix}{path}:{lineno}: {rule}"))
     return issues
 
 
@@ -657,16 +664,7 @@ def discover_plugins(skills_root):
 def lint_plugin(plugin_dir, skills_root):
     """The Restricted-data scan (IT15) of every text file in a plugin, and the
     fixture-name check on its tests/, with the profile from skills_root."""
-    issues = []
-    for file_path in sorted(plugin_dir.rglob("*")):
-        if not file_path.is_file() or file_path.suffix.lower() not in PLUGIN_TEXT_EXTS:
-            continue
-        try:
-            content = file_path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue
-        for path, lineno, rule in scan_restricted_data(file_path.relative_to(plugin_dir.parent), content):
-            issues.append((SEVERITY_CRITICAL, f"plugins/{path}:{lineno}: {rule}"))
+    issues = scan_files(plugin_dir, PLUGIN_TEXT_EXTS, prefix="plugins/")
     issues.extend(check_fixture_names(plugin_dir, skills_root / "acos-aboutme" / "state" / "profile.json"))
     return issues
 
