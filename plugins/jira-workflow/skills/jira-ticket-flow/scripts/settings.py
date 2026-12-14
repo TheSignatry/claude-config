@@ -63,17 +63,17 @@ def check(settings: object) -> dict:
     if not (isinstance(days, int) and not isinstance(days, bool) and days > 0):
         raise SettingsError("'default_days' must be a whole number above zero")
     checked = {**DEFAULTS, **settings, "repos": filled}
-    checked["repos_root"] = _folder("repos_root", settings["repos_root"], "~/Code", "is missing or empty")
+    checked["repos_root"] = _folder("repos_root", settings["repos_root"], example="~/Code")
     if "notes_dir" in settings:
-        checked["notes_dir"] = _folder("notes_dir", settings["notes_dir"], "~/Documents/Plan Notes",
-                                       "must be a folder path; leave it out for no plan notes")
+        checked["notes_dir"] = _folder("notes_dir", settings["notes_dir"], example="~/Documents/Plan Notes",
+                                       if_empty="must be a folder path; leave it out for no plan notes")
     return checked
 
 
-def _folder(key: str, value: object, example: str, empty: str) -> str:
+def _folder(key: str, value: object, *, example: str, if_empty: str = "is missing or empty") -> str:
     """A folder setting, absolute with ~ expanded; a relative path would depend on where a script runs."""
     if not _text(value):
-        raise SettingsError(f"'{key}' {empty}")
+        raise SettingsError(f"'{key}' {if_empty}")
     try:
         path = Path(value.strip()).expanduser()
     except RuntimeError:  # ~name for a user that doesn't exist
