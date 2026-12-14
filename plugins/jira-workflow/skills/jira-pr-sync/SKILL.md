@@ -102,7 +102,7 @@ Propose a move only when it goes forward along the project's `flow` (rule 3). Fo
 
 ### Comments: one per ticket per run
 
-List the ticket's comments with `listJiraIssueComments`, newest first (`orderBy: "-created"`), paging until `isLast` or a comment created more than a day before the window's start: an older comment can't record an event inside the window. An event is **already recorded** when an existing comment, by anyone, refers to that PR (its URL, or the repo and `#number`) and:
+List the ticket's comments with `listJiraIssueComments`, newest first (`orderBy: "-created"`, `maxResults: 20`), paging until `isLast` or a comment created more than a day before the window's start: an older comment can't record an event inside the window. An event is **already recorded** when an existing comment, by anyone, refers to that PR (its URL, or the repo and `#number`) and:
 
 - for `opened`: just refers to it (talking about a PR shows it was open);
 - for `merged` or `closed`: also says it merged into that branch, or was closed.
