@@ -138,6 +138,18 @@ class Main(unittest.TestCase):
         self.assertEqual(result["open_prs_by_key"], {"PROJ-12": [pr()["url"]]})
 
 
+class Login(unittest.TestCase):
+    def test_a_failed_first_call_is_named_as_it_happened(self):
+        hung = RuntimeError("gh api gave no answer in 120 seconds")
+        with mock.patch.object(g, "load_settings", return_value=CONFIG), \
+                mock.patch.object(g, "run_gh", side_effect=hung), \
+                mock.patch.object(sys, "argv", ["gather_prs.py"]):
+            with self.assertRaises(SystemExit) as caught:
+                g.main()
+        self.assertIn("gh api user failed", str(caught.exception))
+        self.assertIn("no answer", str(caught.exception))
+
+
 class FindRepos(unittest.TestCase):
     def test_a_missing_repos_folder_stops_with_a_settings_message(self):
         with tempfile.TemporaryDirectory() as folder:

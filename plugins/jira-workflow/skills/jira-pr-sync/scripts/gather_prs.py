@@ -139,7 +139,7 @@ def main():
     try:
         github_login = run_gh("api", "user", "--jq", ".login").strip()
     except RuntimeError as error:
-        sys.exit(f"gh is not logged in: {error}")
+        sys.exit(f"gh api user failed (is gh signed in?): {error}")
 
     repos = find_repos(config)
     only = {name.lower() for name in args.repos}
