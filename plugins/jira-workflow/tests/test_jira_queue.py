@@ -1,6 +1,7 @@
 """Tests for jira_queue.py: which rows the page may apply in Jira (auto_spec), how page
-decisions are applied to the queue (apply_decisions), and how drafts are queued (add);
-and for settings.py, the loader both skills use.
+decisions are read and applied to the queue (read_decisions, apply_decisions), how drafts
+are queued (add), and what the page carries (render); and for settings.py, the loader
+both skills use.
 
 Run from the repo root:
     python3 -m unittest discover -s plugins/jira-workflow/tests
@@ -215,6 +216,80 @@ class DraftStamp(unittest.TestCase):
         path.write_text(json.dumps({"next_id": 2, "items": [{"id": 1, "updated": "2026-12-01T00:00:00+00:00"}]}))
         with mock.patch.object(q, "QUEUE", path):
             self.assertEqual(q.load()["items"][0]["drafted"], "2026-12-01T00:00:00+00:00")
+
+
+class PickupPaths(unittest.TestCase):
+    """How each kind of page decision comes back from apply_decisions."""
+
+    def queued(self, **draft):
+        queue = {"next_id": 1, "items": []}
+        q.add(queue, [dict({"ticket": "PROJ-5", "source": "ticket-flow", "moment": "start"}, **draft)])
+        return queue, queue["items"][0]
+
+    def test_approved_and_posted_on_the_page(self):
+        queue, row = self.queued(comment="c")
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "approved": True,
+                                            "item_updated": row["drafted"]}])
+        self.assertEqual(report["claimed_posted"], [row["id"]])
+        self.assertEqual(row["state"], "approved")
+
+    def test_posted_without_approval_on_a_pending_row_is_stale(self):
+        queue, row = self.queued(comment="c")
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "posted", "item_updated": row["drafted"]}])
+        self.assertEqual(report["stale"], [{"id": row["id"], "reason": "item is pending"}])
+
+    def test_applying_comes_back_interrupted(self):
+        queue, row = self.queued(status_to="In Progress")
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "applying", "item_updated": row["drafted"]}])
+        self.assertEqual(report["interrupted"], [row["id"]])
+        self.assertEqual(row["state"], "pending")
+
+    def test_approving_a_row_with_no_comment_makes_it_ready(self):
+        queue, row = self.queued(status_to="In Progress")
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "approve", "item_updated": row["drafted"]}])
+        self.assertEqual(report["ready"], [row["id"]])
+        self.assertEqual(row["state"], "pending")
+
+    def test_an_id_not_in_the_queue_is_stale(self):
+        queue, _ = self.queued(comment="c")
+        report = q.apply_decisions(queue, [{"id": 99, "action": "approve", "item_updated": "x"}])
+        self.assertEqual(report["stale"], [{"id": 99, "reason": "no such item in the queue"}])
+
+
+class ReadDecisions(unittest.TestCase):
+    def read(self, text):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "decisions.json"
+            path.write_text(text, encoding="utf-8")
+            return q.read_decisions(path)
+
+    def test_one_object_per_line_with_a_data_wrapper(self):
+        text = '{"path": "decisions/1", "data": {"id": 1, "action": "approve"}}\n\n{"id": 2, "action": "reject"}\n'
+        self.assertEqual(self.read(text), [{"id": 1, "action": "approve"}, {"id": 2, "action": "reject"}])
+
+    def test_a_json_array(self):
+        text = '[{"data": {"id": 1, "action": "approve"}}, "junk"]'
+        self.assertEqual(self.read(text), [{"id": 1, "action": "approve"}, "junk"])
+
+
+class Render(unittest.TestCase):
+    def page(self, **over):
+        row = item(id=7, comment="Done </script><b>here</b>", status_to=None, state="approved",
+                   drafted="2026-12-11T09:30:00-05:00", **over)
+        with mock.patch.object(q, "age_days", return_value=1):
+            return q.render({"next_id": 8, "items": [row]}, CONFIG, "20261211T000000000000-aaaa1111"), row
+
+    def test_cards_carry_the_draft_stamp(self):
+        page, row = self.page()
+        self.assertIn(f'data-updated="{q.draft_stamp(row)}"', page)
+        self.assertEqual(q.draft_stamp(row), "2026-12-11T09:30:00-05:00")
+
+    def test_comment_text_cannot_close_a_script_element(self):
+        page, _ = self.page()
+        self.assertNotIn("</script><b>", page)
+        data = page.split('<script type="application/json" id="page-data">', 1)[1].split("</script>", 1)[0]
+        self.assertEqual(json.loads(data)["auto"]["7"]["comment"], "Done </script><b>here</b>")
+
 
 class Settings(unittest.TestCase):
     def raw(self):
