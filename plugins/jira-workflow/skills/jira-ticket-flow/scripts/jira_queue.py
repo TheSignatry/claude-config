@@ -548,7 +548,7 @@ def render(queue: dict, config: dict, render_id: str) -> str:
     closed_rows = "\n".join(
         f"<tr><td class=\"n\">{i['id']}</td><td>{ticket_link(i['ticket'], base)}</td><td>{esc(change_text(i))}</td>"
         f"<td>{esc(i['state'])}</td><td>{esc(i['updated'][:10])}</td><td>{result_html(i['result'])}</td></tr>"
-        for i in closed) or '<tr id="log-empty"><td colspan="6">Nothing posted, rejected, or failed in the last {SHOW_CLOSED_DAYS} days.</td></tr>'
+        for i in closed) or f'<tr id="log-empty"><td colspan="6">Nothing posted, rejected, or failed in the last {SHOW_CLOSED_DAYS} days.</td></tr>'
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

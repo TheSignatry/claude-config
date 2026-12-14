@@ -324,6 +324,11 @@ class Render(unittest.TestCase):
         data = page.split('<script type="application/json" id="page-data">', 1)[1].split("</script>", 1)[0]
         self.assertEqual(json.loads(data)["auto"]["7"]["comment"], "Done </script><b>here</b>")
 
+    def test_empty_log_names_its_day_count(self):
+        page, _ = self.page()
+        self.assertIn(f"in the last {q.SHOW_CLOSED_DAYS} days.", page)
+        self.assertNotIn("{SHOW_CLOSED_DAYS}", page)
+
 
 class Settings(unittest.TestCase):
     def raw(self):
