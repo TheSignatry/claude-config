@@ -275,8 +275,18 @@ class PickupPaths(unittest.TestCase):
     def test_applying_comes_back_interrupted(self):
         queue, row = self.queued(status_to="In Progress")
         report = q.apply_decisions(queue, [{"id": row["id"], "action": "applying", "item_updated": row["drafted"]}])
-        self.assertEqual(report["interrupted"], [row["id"]])
+        self.assertEqual(report["interrupted"], [{"id": row["id"]}])
         self.assertEqual(row["state"], "pending")
+
+    def test_applying_keeps_the_new_ticket_key_after_claude_changed_the_row(self):
+        queue, row = self.queued(new_ticket={"project": "PROJ", "type": "Task", "summary": "s", "description": "d"})
+        drafted = row["drafted"]
+        q.set_state(queue, [row["id"]], "rejected", "", None)
+        report = q.apply_decisions(queue, [{"id": row["id"], "action": "applying", "item_updated": drafted,
+                                            "created_key": "PROJ-500"}])
+        self.assertEqual(report["interrupted"], [{"id": row["id"], "created_key": "PROJ-500"}])
+        self.assertEqual(report["stale"], [])
+        self.assertEqual(row["state"], "rejected")
 
     def test_approving_a_row_with_no_comment_makes_it_ready(self):
         queue, row = self.queued(status_to="In Progress")

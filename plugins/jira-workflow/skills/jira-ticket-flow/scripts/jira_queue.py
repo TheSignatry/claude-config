@@ -120,8 +120,8 @@ PICKUP_REMINDER = ("Reminder: pick up the queue page's decisions first (jira-tic
 ALREADY = {"approve": "approved", "reject": "rejected", "posted": "posted", "done": "posted"}  # skip these quietly
 ALLOWED_FROM = {"approve": ("pending", "approved"), "reject": ("pending", "approved"), "posted": ("approved",),
                 "applying": ("pending", "approved"), "done": ("pending", "approved")}  # page action: item states it fits
-# A "done" on a row still in the queue is recorded from any state, before these are checked
-# (the page has already changed Jira); its entry above marks it as a known action.
+# A "done" or "applying" on a row still in the queue is taken from any state, before these
+# are checked (the page may have changed Jira); their entries above mark them as known actions.
 
 
 class QueueError(Exception):
@@ -256,7 +256,8 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
     comment, and "posted" claims are only reported: Claude checks and carries them out.
     "done" means the page verified and applied the row in Jira itself: it is recorded
     as posted, even when Claude rejected, failed, or redrafted the row meanwhile, with a
-    note saying which. "applying" means the page started and did not finish: reported only."""
+    note saying which. "applying" means the page started and did not finish: reported only,
+    with the key of any ticket it had created, whatever happened to the row meanwhile."""
     report = {"applied": [], "edited": [], "ready": [], "claimed_posted": [], "done": [],
               "interrupted": [], "stale": []}
     items = {i["id"]: i for i in queue["items"]}
@@ -279,6 +280,13 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
             report["done"].append({"id": n, "result": result, "notes": notes + done_notes(item, decision)})
             item.update(state="posted", result=result, updated=now())
             continue
+        if action == "applying" and item is not None:
+            # The page may have changed Jira: report it, and any ticket it made, whatever happened to the row.
+            entry = {"id": n}
+            if isinstance(decision.get("created_key"), str) and decision["created_key"]:
+                entry["created_key"] = decision["created_key"]
+            report["interrupted"].append(entry)
+            continue
         reason = stale_reason(item, decision)
         if reason:
             report["stale"].append({"id": n, "reason": reason})
@@ -289,8 +297,6 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
             if item["state"] == "pending":  # approved on the page first; record the approval
                 item.update(state="approved", updated=now())
             report["claimed_posted"].append(n)
-        elif action == "applying":
-            report["interrupted"].append(n)
         elif new_wording(item, comment):
             report["edited"].append({"id": n, "comment": comment.strip()})
         elif not item.get("comment"):
