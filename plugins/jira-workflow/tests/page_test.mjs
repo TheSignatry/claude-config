@@ -77,7 +77,10 @@ function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP']} = {})
   };
   return {
     writes,
-    listTools: async () => ({servers: servers.map(server => ({server}))}),
+    listTools: async () => {
+      if (servers === null) throw {code: 'server_not_connected'};
+      return {servers: servers.map(server => ({server}))};
+    },
     callTool: async (server, tool, input) => {
       if (reads[tool]) return {payload: reads[tool](input)};
       writes.push({tool, input});
@@ -373,6 +376,22 @@ async function page({auto, tickets, search, meta = null, renderId = '20261211T19
     assert.equal(t.jira.writes.length, 0);
     assert.equal(t.store[1], undefined);
   });
+}
+
+for (const [name, servers, words] of [
+  ['a connector under another name is named on the page', ['Jira (Work)'], /no connector named "Atlassian MCP" was found/],
+  ['a connector that fails is named on the page', null, /the connector "Atlassian MCP" did not answer/],
+]) {
+  const t = await run(setup({items: one, auto: {1: spec()}, jira: fakeJira({servers})}));
+  check(name, () => {
+    assert.match(t.ids.dbnote.textContent, words);
+    assert.match(t.ids.dbnote.textContent, /Apply in Jira is off/);
+  });
+}
+
+{
+  const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do'}}});
+  check('a found connector says nothing about being off', () => assert.doesNotMatch(t.ids.dbnote.textContent, /is off/));
 }
 
 console.log(`${passed} page checks passed`);

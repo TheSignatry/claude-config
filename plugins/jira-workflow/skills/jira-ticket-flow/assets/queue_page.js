@@ -19,6 +19,7 @@ const WORDS = {approve: 'Approved', reject: 'Rejected', posted: 'Marked posted'}
 let db = null;
 let jira = null;
 let me = null;
+let jiraMissing = '';  // why Apply in Jira is off, when the connector wasn't found
 
 const noDb = setTimeout(() => {
   if (!db) note.textContent = 'Approval controls are not available in this view. Approve by number in the Claude Code chat.';
@@ -167,7 +168,7 @@ function paintAll() {
     return d && !finished.has(c.dataset.id) && !(d.action === 'approve' && toPost(c, d));
   }).length;
   if (!db) return;
-  const jiraLine = jira ? ' Rows marked for it are applied in Jira from this page: status moves, field edits, and new tickets.' : '';
+  const jiraLine = jira ? ' Rows marked for it are applied in Jira from this page: status moves, field edits, and new tickets.' : jiraMissing;
   note.textContent = (n
     ? `${n} decision${n === 1 ? '' : 's'} here wait${n === 1 ? 's' : ''} for Claude. Ask Claude to apply queue decisions, or it will the next time it works the queue.`
     : 'Rows you finish here move to the log at once. Other decisions are saved for Claude.') + jiraLine;
@@ -642,10 +643,15 @@ use('db').then(found => {
   });
   current().catch(() => {});  // claim meta/render if this is the newest render
   if (Object.keys(AUTO).length === 0) return;
+  const missing = why => {
+    jiraMissing = ` Apply in Jira is off: ${why}. Approve here and Claude makes the changes, or ask Claude to check the connector name with setup.`;
+    paintAll();
+  };
   use('mcp').then(async found => {
-    if (!found) return;
+    if (!found) return;  // this view isn't granted connectors; the chat still works
     const listed = await found.listTools(DATA.server);
     if (listed.servers.some(s => s.server === DATA.server)) enableJira(found);
-  }).catch(() => {});
+    else missing(`no connector named "${DATA.server}" was found`);
+  }).catch(() => missing(`the connector "${DATA.server}" did not answer`));
 }).catch(() => {});
 }

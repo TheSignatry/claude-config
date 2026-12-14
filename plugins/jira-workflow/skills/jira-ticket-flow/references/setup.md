@@ -47,7 +47,7 @@ Write the confirmed settings as JSON to a scratchpad file and run `python3 scrip
  "repos": {"example-api": {"dev_branch": "dev", "release_branch": "main"}}}
 ```
 
-Leave out `default_days` (14) and `connector` ("Atlassian MCP") unless the person's differ: `connector` is the Atlassian connector's name as their claude.ai settings show it. If `save` refuses, it names the problem: fix it with the person and save again. Then say it's done, and that `/jira-workflow:jira-pr-sync --dry-run` is a safe first try.
+Leave out `default_days` (14) and `connector` ("Atlassian MCP") unless the person's differ. `connector` is the Atlassian connector's name as their claude.ai settings show it, and the queue page looks it up by that exact name. Propose it from the prefix of the Atlassian tools you can call, reading underscores as spaces (`mcp__claude_ai_Atlassian_MCP__getJiraIssue` gives "Atlassian MCP"), and ask the person to confirm it in claude.ai Settings > Connectors, since the prefix drops punctuation. If `save` refuses, it names the problem: fix it with the person and save again. Then say it's done, and that `/jira-workflow:jira-pr-sync --dry-run` is a safe first try.
 
 ## Adding repos later
 
