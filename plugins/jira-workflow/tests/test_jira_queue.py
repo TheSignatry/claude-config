@@ -71,18 +71,18 @@ class AutoSpec(unittest.TestCase):
 
     def test_new_ticket_in_the_strict_shape(self):
         ticket = {"project": "PROJ", "type": "Task", "summary": "s", "description": "d", "labels": ["web"],
-                  "parent": "PROJ-1", "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-140"}]}
+                  "parent": "PROJ-1", "links": []}
         spec = q.auto_spec(item(ticket="NEW-1", status_to=None, new_ticket=ticket), CONFIG)
         self.assertEqual(spec["new_ticket"]["summary"], "s")
+
+    def test_new_ticket_with_links_is_left_to_claude(self):
+        ticket = {"project": "PROJ", "type": "Task", "summary": "s", "description": "d",
+                  "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-140"}]}
+        self.assertIsNone(q.auto_spec(item(ticket="NEW-1", status_to=None, new_ticket=ticket), CONFIG))
 
     def test_new_ticket_with_a_comment_is_left_to_claude(self):
         ticket = {"project": "PROJ", "type": "Task", "summary": "s", "description": "d"}
         self.assertIsNone(q.auto_spec(item(ticket="NEW-1", status_to=None, new_ticket=ticket, comment="c"), CONFIG))
-
-    def test_new_ticket_link_to_another_new_ticket_is_left_to_claude(self):
-        ticket = {"project": "PROJ", "type": "Task", "summary": "s", "description": "d",
-                  "links": [{"type": "Blocks", "inward": "NEW", "outward": "NEW-2"}]}
-        self.assertIsNone(q.auto_spec(item(ticket="NEW-1", status_to=None, new_ticket=ticket), CONFIG))
 
     def test_new_ticket_in_an_unconfigured_project_is_left_to_claude(self):
         ticket = {"project": "OTHER", "type": "Task", "summary": "s", "description": "d"}

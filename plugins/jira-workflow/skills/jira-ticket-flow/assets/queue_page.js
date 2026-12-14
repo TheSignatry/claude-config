@@ -1,8 +1,8 @@
 // The queue page's script, inlined into the page by jira_queue.py render.
 // Saves one decision per card to the artifact db (decisions/{id}) and shows the saved
-// ones. On auto rows it can also verify a posted comment, create a new ticket and its links,
+// ones. On auto rows it can also verify a posted comment, create a new ticket without links,
 // apply field edits, and make the status move in Jira through the viewer's Atlassian
-// connector. It never posts a comment. Shared and Jira data is set with
+// connector. It never posts a comment or makes a link. Shared and Jira data is set with
 // textContent only.
 {
 const DATA = JSON.parse(document.getElementById('page-data').textContent);
@@ -230,7 +230,7 @@ async function copy(card) {
 }
 
 // Jira, through the viewer's own Atlassian connector. Reads first, then only the approved
-// writes: a new ticket and its links, field edits, and a status move. Never a comment.
+// writes: a new ticket without links, field edits, and a status move. Never a comment or a link.
 
 async function call(tool, input) {
   const result = await jira.callTool(DATA.server, tool, input, {cache: false});
@@ -260,12 +260,6 @@ async function readIssue(key, spec) {
   const f = await readFields(key, fields);
   if (!f || !f.status || typeof f.status.name !== 'string') throw {code: 'tool_error', message: `Jira did not return the status of ${key}.`};
   return {status: f.status.name, category: (f.status.statusCategory && f.status.statusCategory.key) || '', assignee: idOf(f.assignee), fields: f};
-}
-
-async function readLinks(key) {
-  const f = await readFields(key, ['issuelinks']);
-  if (!f) throw {code: 'tool_error', message: `Jira did not return the links of ${key}.`};
-  return Array.isArray(f.issuelinks) ? f.issuelinks : [];
 }
 
 function jiraTime(s) {
@@ -389,19 +383,6 @@ function fieldPlan(spec, issue, myId) {
   return out;
 }
 
-function linkText(link, key) {
-  const name = end => end === 'NEW' ? (key || 'the new ticket') : end;
-  return link.wording ? `${name(link.inward)} ${link.wording} ${name(link.outward)}` : `${link.type} link from ${name(link.inward)} to ${name(link.outward)}`;
-}
-
-// On the new ticket, a link created with the new ticket as the inward end shows the other
-// ticket as outwardIssue, and the other way round.
-function hasLink(links, link) {
-  const other = link.inward === 'NEW' ? link.outward : link.inward;
-  const side = link.inward === 'NEW' ? 'outwardIssue' : 'inwardIssue';
-  return links.some(l => l && l.type && l.type.name === link.type && l[side] && l[side].key === other);
-}
-
 // Tickets the viewer created in the project since the day before the draft, with exactly
 // this summary, so a retry uses the ticket an earlier try made instead of making another.
 async function findCreated(spec) {
@@ -475,7 +456,6 @@ async function prepareTicket(card, spec) {
   const lines = [found.length
     ? `Use ${found[0]}, which you already created with this summary, instead of creating another.`
     : `Create a ${t.project} ${t.type}, "${t.summary}", with the description shown (${wordCount(t.description)} words)${extras.length ? ', ' + extras.join(', ') : ''}, under your account.`];
-  for (const l of t.links || []) lines.push(`Link: ${linkText(l, found[0])}.`);
   return {lines, plan: {existing: found[0] || ''}};
 }
 
@@ -545,14 +525,6 @@ async function applyTicket(card, spec, plan) {
     notes.push(found[0] ? `used ${key}, created earlier` : `created ${key}`);
     if (!(await save(card, 'applying', {created_key: key}))) return stop(card, `${key} exists in Jira, but this page could not note that. Leave the rest for Claude.`);
     busy(card, true);
-  }
-  for (const l of t.links || []) {
-    if (hasLink(await readLinks(key), l)) { notes.push(`already linked: ${linkText(l, key)}`); continue; }
-    const inward = l.inward === 'NEW' ? key : l.inward;
-    const outward = l.outward === 'NEW' ? key : l.outward;
-    await call('executeWrite', {name: 'createJiraIssueLink', cloudId: DATA.site, inputs: {linkType: l.type, inwardIssue: inward, outwardIssue: outward}});
-    if (!hasLink(await readLinks(key), l)) throw {code: 'tool_error', message: `The link "${linkText(l, key)}" did not show on ${key} as drafted. Check ${key}'s links in Jira and leave the rest for Claude.`};
-    notes.push(`linked: ${linkText(l, key)}`);
   }
   applyPlans.delete(card.dataset.id);
   await save(card, 'done', {result: DATA.base + key, created_key: key, notes});

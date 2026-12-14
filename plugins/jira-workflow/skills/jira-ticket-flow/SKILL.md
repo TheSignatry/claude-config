@@ -14,7 +14,7 @@ Jira is what the team reads: progress, and the questions they need to answer. Mo
 
 1. **Claude never posts comments to Jira; the user posts them by hand** (IT14 Policy 1). Drafts go into the queue, and the user approves them by number in chat or on the queue page. Every other change (status move, field edit, new ticket) is made only after that approval and, when the row has a comment, after the user says it is posted: by Claude through the MCP, or, on rows that qualify, by the queue page itself when the user clicks Apply now. The page never posts a comment. Never delete or archive anything in Jira.
 2. **Status only moves forward** along the project's `flow` in the settings file, through a transition the ticket's workflow offers. Tickets in Blocked, Canceled, ARCHIVED, or the Done category don't move.
-3. **Someone else's ticket gets comments only.** Don't change its status, assignee, or fields.
+3. **Someone else's ticket gets comments only.** Don't change its status, assignee, or fields. A link to it, such as a split ticket's, changes it too: flag the row, so it goes ahead only when the user names it.
 4. **State only what the work shows.** No claims about testing, deploys, or outcomes the code, PR, or user hasn't stated. No invented figures.
 5. **Write for teammates:** plain words, no paths or links to plan notes (teammates can't see them), no commit-by-commit narration, no headings, no emojis. No @mentions, except the person a `question` comment is for.
 6. **Disclosure (IT14 Policy 6):** decision, question, and multi-line progress comments and new ticket descriptions end with the line `Drafted with AI assistance (Claude Code) and reviewed by {name}.`, with `name` from the settings. One-line status comments don't get it.

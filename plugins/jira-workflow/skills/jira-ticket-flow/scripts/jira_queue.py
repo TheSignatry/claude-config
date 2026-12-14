@@ -3,8 +3,9 @@
 
 The queue lives in ~/.claude/state/jira-ticket-flow/queue.json. Nothing here
 talks to Jira. The user posts approved comments by hand. The other changes (new
-ticket and links, field edits, transition) are made by the page itself on the
-user's Apply click when auto_spec() allows the row, and otherwise by Claude.
+ticket, field edits, transition) are made by the page itself on the user's Apply
+click when auto_spec() allows the row, and otherwise by Claude. Links are always
+Claude's: the page isn't granted a tool that makes them.
 
   jira_queue.py add < items.json        add or replace drafts (JSON list on stdin)
   jira_queue.py list [--state pending]  numbered preview for the chat
@@ -23,11 +24,11 @@ The page writes each decision to its artifact db as decisions/{id}:
    draft_stamp) when the page rendered it, "result" and "notes" (done only)}
 "applying" and "done" come from the page's own Jira calls, which it makes only for
 rows auto_spec() allows: no flags; a real ticket in a configured project, or a new
-ticket in the strict shape below; field edits only to description, summary, labels,
+ticket without links in the strict shape below; field edits only to description, summary, labels,
 or assignee, each but labels with its base; a status move along the project's flow.
 With the viewer's own Atlassian connector it verifies a posted comment, creates the
-new ticket and its links, applies the field edits, and makes the forward move. It
-never posts a comment. It saves "applying" (with the replaced values, and a new
+new ticket, applies the field edits, and makes the forward move. It never posts a
+comment or makes a link. It saves "applying" (with the replaced values, and a new
 ticket's key once it has one) before and during its writes, and "done" after. It acts only while db
 meta/render holds this page's render id, so a tab left open on an older render
 cannot write to Jira: Claude saves the id after every publish.
@@ -39,7 +40,7 @@ Before it writes, the page re-reads the ticket. The forward-only and someone-els
 rules are checked by status and assignee as of the click, and a description Jira returns
 as HTML (images, mentions, panels) stops the row for Claude. For a new ticket it first
 searches for one the viewer already created with the same summary, so a retry never makes
-a duplicate, then creates each missing link and checks it reads back as drafted. On Mark
+a duplicate. On Mark
 posted it finds the viewer's own comment on the ticket: made after the draft, sharing at
 least 80% of its words, and not already recorded for another row. A pending row with a
 comment is acted on only after Approve on the page has moved it to "Waiting for you to
@@ -53,9 +54,11 @@ never send the mcp part alone, or the db rules go), with the settings' connector
                     {"path": "meta", "read": "owner", "write": "owner"}]},
    "mcp": {"servers": [{"server": "Atlassian MCP", "tools": ["atlassianUserInfo",
      "getJiraIssue", "listJiraIssueComments", "transitionJiraIssue", "editJiraIssue",
-     "createJiraIssue", "searchJiraIssuesUsingJql", "executeWrite"]}]}}
-The page calls executeWrite only with createJiraIssueLink. Without the declaration the
-page hides its buttons, and approvals happen in chat only. Then save the render id.
+     "createJiraIssue", "searchJiraIssuesUsingJql"]}]}}
+Leave out executeWrite: it would let the page make any write, comments included. A page
+declared before links moved to Claude still has it: publish the new page first, then
+declare again without it. Without the declaration the page hides its buttons, and
+approvals happen in chat only. Then save the render id.
 
 An item:
   {"ticket": "PROJ-123", "title": "Freshness check", "repo": "example-api",
@@ -71,7 +74,8 @@ the row to Claude otherwise. A new ticket the page can create looks like:
    "labels": ["web"], "assignee": {"accountId": "..."}, "parent": "PROJ-1",
    "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-140", "wording": "blocks"}]}
 where "NEW" is the ticket being created, "type" is the link type's name, and the
-inward ticket is the one the wording starts from ("NEW blocks PROJ-140").
+inward ticket is the one the wording starts from ("NEW blocks PROJ-140"). A new ticket
+with links goes to Claude whole, so the ticket and its links are made together.
 A pending item with the same ticket, source, and moment is replaced in place and
 keeps its number, so re-running a preview never duplicates rows. An approved item
 with that key is left as it is, so a comment waiting to be posted is never drafted twice.
@@ -352,24 +356,14 @@ def page_new_ticket(item: dict, config: dict) -> dict | None:
         return None
     if "parent" in ticket and not TICKET_KEY.match(str(ticket["parent"])):
         return None
-    links = ticket.get("links", [])
-    if not isinstance(links, list):
-        return None
-    for link in links:
-        if not (isinstance(link, dict) and {"type", "inward", "outward"} <= set(link) <= {"type", "inward", "outward", "wording"}
-                and isinstance(link["type"], str) and link["type"].strip()
-                and isinstance(link.get("wording", ""), str)):
-            return None
-        ends = [link["inward"], link["outward"]]
-        if ends.count("NEW") != 1 or not all(e == "NEW" or (TICKET_KEY.match(str(e)) and not str(e).startswith("NEW-"))
-                                              for e in ends):
-            return None  # one end is the new ticket; the other is a ticket that exists
+    if ticket.get("links"):
+        return None  # links need a generic write the page isn't granted; Claude makes the row
     return ticket
 
 
 def auto_spec(item: dict, config: dict) -> dict | None:
     """What the page may do in Jira itself for this row, or None to leave it to Claude:
-    verify a posted comment, create a new ticket with its links, apply field edits,
+    verify a posted comment, create a new ticket without links, apply field edits,
     and make a status move along the project's flow. Never post a comment."""
     if item["flags"]:
         return None

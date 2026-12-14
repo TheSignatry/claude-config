@@ -342,6 +342,19 @@ async function page({auto, tickets, search, meta = null, renderId = '20261211T19
 }
 
 {
+  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd', labels: ['web']};
+  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}), tickets: {}, search: []});
+  await act(t.cards[0], 'prepare');
+  await act(t.cards[0], 'apply-now');
+  check('a new ticket is created, and nothing else is written', () => {
+    assert.deepEqual(t.jira.writes.map(w => w.tool), ['createJiraIssue']);
+    assert.deepEqual(t.jira.writes[0].input.labels, ['web']);
+    assert.equal(t.store[1].action, 'done');
+    assert.equal(t.store[1].created_key, 'PROJ-500');
+  });
+}
+
+{
   const t = await page({auto: spec(), tickets: {'PROJ-1': {status: 'To Do'}}, meta: {id: '20261212T000000000000-cccc3333'}});
   await act(t.cards[0], 'prepare');
   check('a newer render stops the page before it reads Jira', () => {

@@ -15,5 +15,6 @@ Give the row `ticket: "NEW-{n}"` and write `new_ticket` in the shape the queue p
 - `type` is the link type's name, from `listJiraIssueLinkTypes` (find it with `discover`, run it through `executeRead`). "implements" is `Polaris work item link`.
 - The inward ticket is the one the wording starts from ("NEW blocks PROJ-140").
 - A link to another `NEW-n` ticket waits for Claude until that ticket exists.
-- The row has no comment, status move, or field edits, or the page leaves it to Claude. A comment naming the new key is its own row, drafted once the ticket exists.
+- A link to someone else's ticket gets a flag (rule 3).
+- A row with links is Claude's to carry out (queue step 5c): the page creates only tickets without links. So is a row with a comment, status move, or field edits. A comment naming the new key is its own row, drafted once the ticket exists.
 - The description is a new ticket description: review it for its readers and end it with the disclosure line.
