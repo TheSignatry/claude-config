@@ -72,7 +72,10 @@ def _notes_dir(value: object) -> str:
     """The plan notes folder, absolute with ~ expanded; a relative path would put notes inside a repo."""
     if not _text(value):
         raise SettingsError("'notes_dir' must be a folder path; leave it out for no plan notes")
-    path = Path(value.strip()).expanduser()
+    try:
+        path = Path(value.strip()).expanduser()
+    except RuntimeError:  # ~name for a user that doesn't exist
+        raise SettingsError(f"'notes_dir' starts with an unknown home folder: {value.strip()}") from None
     if not path.is_absolute():
         raise SettingsError("'notes_dir' must be an absolute path, such as ~/Documents/Plan Notes")
     return str(path)
@@ -84,7 +87,7 @@ def load(path: Path = SETTINGS) -> dict:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise SettingsError(f"no settings at {path}; run /jira-workflow:jira-ticket-flow setup") from None
-    except (OSError, json.JSONDecodeError) as err:
+    except (OSError, ValueError) as err:  # ValueError covers bad JSON and bytes that aren't UTF-8
         raise SettingsError(f"could not read {path}: {err}") from None
     return check(raw)
 
@@ -123,7 +126,7 @@ def main() -> None:
     elif args.command == "save":
         try:
             save(json.loads(args.infile.expanduser().read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError, SettingsError) as error:
+        except (OSError, ValueError, SettingsError) as error:
             sys.exit(f"not saved: {error}")
         print(f"saved {SETTINGS}")
     elif args.command == "decline":

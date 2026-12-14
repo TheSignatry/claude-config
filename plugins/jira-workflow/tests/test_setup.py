@@ -66,6 +66,14 @@ class Hook(unittest.TestCase):
         self.assertIn("Jira is the system of record", text)
         self.assertNotIn("jira-workflow setup", text)
 
+    def test_settings_not_in_utf8_offer_setup(self):
+        (self.state / "settings.json").write_bytes(b'{"name": "Test Person \xe9"}')
+        self.assertIn("could not read", self.run_hook())
+
+    def test_notes_dir_with_an_unknown_home_offers_setup(self):
+        self.write_settings(json.dumps(dict(GOOD, notes_dir="~no-such-user-here/Plan Notes")))
+        self.assertIn("unknown home folder", self.run_hook())
+
     def test_relative_notes_dir_offers_setup(self):
         self.write_settings(json.dumps(dict(GOOD, notes_dir="Plan Notes")))
         self.assertIn("'notes_dir'", self.run_hook())
