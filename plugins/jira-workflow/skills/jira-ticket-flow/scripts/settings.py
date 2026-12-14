@@ -64,20 +64,21 @@ def check(settings: object) -> dict:
         raise SettingsError("'default_days' must be a whole number above zero")
     checked = {**DEFAULTS, **settings, "repos": filled}
     if "notes_dir" in settings:
-        checked["notes_dir"] = _notes_dir(settings["notes_dir"])
+        checked["notes_dir"] = _folder("notes_dir", settings["notes_dir"], "~/Documents/Plan Notes",
+                                       "must be a folder path; leave it out for no plan notes")
     return checked
 
 
-def _notes_dir(value: object) -> str:
-    """The plan notes folder, absolute with ~ expanded; a relative path would put notes inside a repo."""
+def _folder(key: str, value: object, example: str, empty: str) -> str:
+    """A folder setting, absolute with ~ expanded; a relative path would depend on where a script runs."""
     if not _text(value):
-        raise SettingsError("'notes_dir' must be a folder path; leave it out for no plan notes")
+        raise SettingsError(f"'{key}' {empty}")
     try:
         path = Path(value.strip()).expanduser()
     except RuntimeError:  # ~name for a user that doesn't exist
-        raise SettingsError(f"'notes_dir' starts with an unknown home folder: {value.strip()}") from None
+        raise SettingsError(f"'{key}' starts with an unknown home folder: {value.strip()}") from None
     if not path.is_absolute():
-        raise SettingsError("'notes_dir' must be an absolute path, such as ~/Documents/Plan Notes")
+        raise SettingsError(f"'{key}' must be an absolute path, such as {example}")
     return str(path)
 
 
