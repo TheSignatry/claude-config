@@ -305,6 +305,30 @@ class ReadDecisions(unittest.TestCase):
         text = '[{"data": {"id": 1, "action": "approve"}}, "junk"]'
         self.assertEqual(self.read(text), [{"id": 1, "action": "approve"}, "junk"])
 
+    def test_bad_json_names_the_file(self):
+        with self.assertRaises(q.QueueError) as caught:
+            self.read('{"id": 1,\n')
+        self.assertIn("could not read decisions from", str(caught.exception))
+        self.assertIn("decisions.json", str(caught.exception))
+
+
+class QueueErrors(unittest.TestCase):
+    def test_unknown_id_and_empty_draft_raise_queue_errors(self):
+        queue = {"next_id": 1, "items": []}
+        with self.assertRaises(q.QueueError):
+            q.set_state(queue, [5], "approved", "", None)
+        with self.assertRaises(q.QueueError):
+            q.add(queue, [{"ticket": "PROJ-1"}])
+
+    def test_page_asset_refuses_a_missing_file_and_a_closing_tag(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "queue_page.js").write_text("const a = '</SCRIPT>';", encoding="utf-8")
+            with mock.patch.object(q, "ASSETS", Path(folder)):
+                with self.assertRaisesRegex(q.QueueError, "holds </script"):
+                    q.page_asset("queue_page.js")
+                with self.assertRaisesRegex(q.QueueError, "cannot render the queue page"):
+                    q.page_asset("queue_page.css")
+
 
 class Render(unittest.TestCase):
     def page(self, **over):

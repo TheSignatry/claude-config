@@ -121,6 +121,11 @@ ALLOWED_FROM = {"approve": ("pending", "approved"), "reject": ("pending", "appro
                 "applying": ("pending", "approved"), "done": ("pending", "approved")}  # page action: item states it fits
 
 
+class QueueError(Exception):
+    """A request the queue can't carry out, such as an unknown id or an unreadable input;
+    main prints its message and exits."""
+
+
 def now() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -149,11 +154,11 @@ def save(queue: dict) -> None:
 
 def add(queue: dict, drafts: list[dict]) -> tuple[list[int], list[int]]:
     """Return the ids added or replaced, and the ids skipped because they are already approved.
-    Raises ValueError on a draft with nothing to do, before anything is saved."""
+    Raises QueueError on a draft with nothing to do, before anything is saved."""
     ids, kept = [], []
     for draft in drafts:
         if not draft.get("ticket") or not any(draft.get(k) for k in ("comment", "status_to", "new_ticket", "fields")):
-            raise ValueError(f"draft needs a ticket and a comment, status_to, new_ticket, or fields: {draft}")
+            raise QueueError(f"draft needs a ticket and a comment, status_to, new_ticket, or fields: {draft}")
         fields = {k: draft.get(k) for k in ITEM_FIELDS}
         fields["flags"] = fields["flags"] or []
         key = (fields["ticket"], fields["source"], fields["moment"])
@@ -179,13 +184,13 @@ def add(queue: dict, drafts: list[dict]) -> tuple[list[int], list[int]]:
 
 def set_state(queue: dict, ids: list[int], state: str, result: str, comment: str | None,
               comment_only: bool = False) -> None:
-    """Raises ValueError on an unknown id, or --comment-file with several ids, before anything changes."""
+    """Raises QueueError on an unknown id, or --comment-file with several ids, before anything changes."""
     found = {i["id"]: i for i in queue["items"]}
     missing = [n for n in ids if n not in found]
     if missing:
-        raise ValueError(f"no queue items numbered {missing}")
+        raise QueueError(f"no queue items numbered {missing}")
     if comment is not None and len(ids) != 1:
-        raise ValueError("--comment-file applies to one item at a time")
+        raise QueueError("--comment-file applies to one item at a time")
     for n in ids:
         stamp = now()
         found[n].update(state=state, result=result or found[n]["result"], updated=stamp)
@@ -197,8 +202,11 @@ def set_state(queue: dict, ids: list[int], state: str, result: str, comment: str
 
 def read_decisions(path: Path) -> list:
     """Read db_list output: one JSON object per line, each with the document's data under "data"."""
-    text = path.read_text(encoding="utf-8").strip()
-    records = json.loads(text) if text.startswith("[") else [json.loads(line) for line in text.splitlines() if line.strip()]
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+        records = json.loads(text) if text.startswith("[") else [json.loads(line) for line in text.splitlines() if line.strip()]
+    except (OSError, ValueError) as err:  # ValueError covers bad JSON and bytes that aren't UTF-8
+        raise QueueError(f"could not read decisions from {path}: {err}") from None
     return [r.get("data") if isinstance(r, dict) and "data" in r else r for r in records]
 
 
@@ -425,10 +433,10 @@ def page_asset(name: str) -> str:
     try:
         text = (ASSETS / name).read_text(encoding="utf-8")
     except OSError as err:
-        sys.exit(f"cannot render the queue page: {err}")
+        raise QueueError(f"cannot render the queue page: {err}") from None
     closing = "</script" if name.endswith(".js") else "</style"
     if closing in text.lower():
-        sys.exit(f"cannot render the queue page: {name} holds {closing}, which would end its element early")
+        raise QueueError(f"cannot render the queue page: {name} holds {closing}, which would end its element early")
     return text
 
 
@@ -614,13 +622,16 @@ def main() -> None:
     queue = load()
     try:
         run(args, queue)
-    except ValueError as err:
+    except QueueError as err:
         sys.exit(str(err))
 
 
 def run(args: argparse.Namespace, queue: dict) -> None:
     if args.command == "add":
-        drafts = json.load(sys.stdin)
+        try:
+            drafts = json.load(sys.stdin)
+        except ValueError as err:
+            raise QueueError(f"could not read the drafts from stdin: {err}") from None
         ids, kept = add(queue, drafts if isinstance(drafts, list) else [drafts])
         save(queue)
         print("queued:", " ".join(map(str, ids)))
@@ -637,7 +648,7 @@ def run(args: argparse.Namespace, queue: dict) -> None:
     elif args.command == "show":
         item = next((i for i in queue["items"] if i["id"] == args.id), None)
         if item is None:
-            sys.exit(f"no queue item numbered {args.id}")
+            raise QueueError(f"no queue item numbered {args.id}")
         print(item.get("comment") or "")
         print(PICKUP_REMINDER, file=sys.stderr)
     elif args.command == "render":
