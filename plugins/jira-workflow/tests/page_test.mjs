@@ -334,6 +334,49 @@ async function page({auto, tickets, search, meta = null, renderId = '20261211T19
 }
 
 {
+  const posted = [{id: 3, state: 'approved', ticket: 'PROJ-1', change: 'comment', comment: true}];
+  const auto = spec({comment: 'Work started in example-api on branch proj1-totals.'});
+  const t = await run(setup({items: posted, auto: {3: auto}, jira: fakeJira({tickets: {'PROJ-1': {status: 'To Do', comments: [
+    {id: '77', created: '2026-12-11T12:00:00.000-0500', author: {accountId: ME}, body: 'Work started in example-api on branch proj1-totals.'},
+  ]}}}), renderId: '20261211T193000000000-aaaa1111'}));
+  await act(t.cards[0], 'prepare');
+  await act(t.cards[0], 'apply-now');
+  check('your posted comment is found and the move is made', () => {
+    assert.equal(errorText(t.cards[0]), '');
+    assert.deepEqual(t.jira.writes.map(w => w.tool), ['transitionJiraIssue']);
+    assert.equal(t.store[3].action, 'done');
+    assert.equal(t.store[3].comment_id, '77');
+    assert.match(t.store[3].result, /PROJ-1\?focusedCommentId=77$/);
+  });
+}
+
+{
+  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd'};
+  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}),
+                        tickets: {}, search: [{key: 'PROJ-7', fields: {summary: 'Retry uploads'}}]});
+  await act(t.cards[0], 'prepare');
+  await act(t.cards[0], 'apply-now');
+  check('a ticket an earlier try made is used, not made again', () => {
+    assert.equal(t.jira.writes.length, 0);
+    assert.equal(t.store[1].action, 'done');
+    assert.equal(t.store[1].created_key, 'PROJ-7');
+  });
+}
+
+{
+  const tickets = {'PROJ-1': {status: 'To Do'}};
+  const t = await page({auto: spec({status_to: 'Review'}), tickets});
+  await act(t.cards[0], 'prepare');
+  tickets['PROJ-1'].status = 'In Progress';  // someone moved it between Prepare and Apply now
+  await act(t.cards[0], 'apply-now');
+  check('a status changed after Prepare stops Apply now', () => {
+    assert.match(errorText(t.cards[0]), /PROJ-1 is now In Progress, not To Do/);
+    assert.equal(t.jira.writes.length, 0);
+    assert.equal(t.store[1], undefined);
+  });
+}
+
+{
   const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd'};
   const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}),
                         tickets: {}, search: [{key: 'PROJ-7', fields: {summary: 'Retry uploads'}}, {key: 'PROJ-8', fields: {summary: 'Retry uploads'}}]});
