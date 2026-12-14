@@ -51,17 +51,19 @@ When the run shows the config is wrong or incomplete (`unconfigured_repos` in th
 python3 scripts/gather_prs.py [--since ... | --days N] [REPO ...] > {scratchpad}/jira-pr-sync.json
 ```
 
-The script is read-only and reads the repos in parallel; a run takes seconds. For every repo under `repos_root` owned by `github_owner` it returns the PRs with an event inside the window:
+The script is read-only and reads the repos in parallel; a run takes seconds. For every repo under `repos_root` owned by `github_owner` it returns, in `pull_requests`, the PRs with an event inside the window:
 
+- `repo`, `number`, `url`, `title`, `state`, and `draft`.
 - `events`: each with `event` (`opened`, `merged`, `closed`) and its `at` timestamp.
 - `base` and `head` branches, and the `author`.
 - `linked_keys`: keys from the title and branch.
-- `is_release_pr` and `release_keys`: for a configured `dev_branch` → `release_branch` merge, the keys named in its merge commits.
+- `is_release_pr` and `release_keys`: for a configured `dev_branch` → `release_branch` merge, the keys named in its merge commits. `release_commits_truncated` is true when GitHub's 250-commit cap cut the list short.
 - `body_keys`: keys mentioned only in the description.
 - `summary`: the description's first paragraph.
 
 It also returns:
 
+- `repo_settings`: for each repo with a PR above, its `slug`, whether it is `configured`, and its `dev_branch`, `release_branch`, and `default_ticket` (unset ones are null).
 - `open_prs_by_key`: every open PR per key across all repos, whatever the window or repo filter.
 - `github_login`.
 - `unconfigured_repos`: repos with activity but no config, with their base branches.
@@ -73,7 +75,7 @@ Report every error and warning; never guess past one.
 
 1. A PR's tickets are its `linked_keys`.
 2. A release PR's `release_keys` are the tickets it probably shipped. Merge commits name the branches they came from, but a stacked branch or a reused branch name can mislead, so these become **flagged** Done candidates citing the release PR. If `release_commits_truncated` is true, say the list may be incomplete.
-3. A PR with no keys in a repo with a `default_ticket` goes against that ticket, **comment only, flagged**. An umbrella ticket shouldn't change status because of one PR.
+3. A PR with no keys in a repo whose `repo_settings` has a `default_ticket` goes against that ticket, **comment only, flagged**. An umbrella ticket shouldn't change status because of one PR.
 4. Keys only in `body_keys` are references to related work, not links. Never propose against them; show them beside the PR in the "unlinked" list.
 5. Any other PR with no ticket is unlinked.
 
@@ -85,7 +87,7 @@ Report every error and warning; never guess past one.
 
 ### Status: the furthest state any of the ticket's PRs justifies
 
-Work this out from the PRs' current state, even when every event is already recorded in a comment. A ticket can be in the right comments and the wrong status.
+Work this out from the PRs' current state, even when every event is already recorded in a comment. A ticket can be in the right comments and the wrong status. `dev_branch`, `release_branch`, and `configured` below are the PR's repo's, from `repo_settings`.
 
 | What the PRs show | Proposed status (project's role) |
 |---|---|
@@ -100,7 +102,7 @@ Propose a move only when it goes forward along the project's `flow` (rule 3). Fo
 
 ### Comments: one per ticket per run
 
-List the ticket's comments with `listJiraIssueComments`, paging until `isLast`. An event is **already recorded** when an existing comment, by anyone, refers to that PR (its URL, or the repo and `#number`) and:
+List the ticket's comments with `listJiraIssueComments`, newest first (`orderBy: "-created"`), paging until `isLast` or a comment created more than a day before the window's start: an older comment can't record an event inside the window. An event is **already recorded** when an existing comment, by anyone, refers to that PR (its URL, or the repo and `#number`) and:
 
 - for `opened`: just refers to it (talking about a PR shows it was open);
 - for `merged` or `closed`: also says it merged into that branch, or was closed.

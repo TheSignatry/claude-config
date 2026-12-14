@@ -124,9 +124,37 @@ class Main(unittest.TestCase):
         self.assertFalse(row["is_release_pr"])
         self.assertEqual(row["linked_keys"], ["PROJ-12"])
 
+    def test_repo_settings_appear_once_per_repo(self):
+        merged = pr(state="MERGED", mergedAt="2026-12-03T00:00:00Z", closedAt="2026-12-03T00:00:00Z")
+        result = self.run_main({"all": [merged, pr(number=21)]})
+        self.assertEqual(result["repo_settings"], {"example-api": {
+            "slug": "example-org/example-api", "configured": True, "dev_branch": "dev",
+            "release_branch": "main", "default_ticket": None}})
+        self.assertNotIn("dev_branch", result["pull_requests"][0])
+
+    def test_open_prs_are_listed_without_their_bodies(self):
+        calls = []
+
+        def spy(*args):
+            calls.append(args)
+            return "[]"
+        with mock.patch.object(g, "run_gh", side_effect=spy):
+            g.repo_listings("example-org/example-api", True, "2026-12-01")
+        open_fields = calls[0][calls[0].index("--json") + 1]
+        self.assertNotIn("body", open_fields)
+        self.assertIn("body", calls[1][calls[1].index("--json") + 1])
+
     def test_open_prs_are_indexed_by_key(self):
         result = self.run_main({"open": [pr()]})
         self.assertEqual(result["open_prs_by_key"], {"PROJ-12": [pr()["url"]]})
+
+
+class RunGh(unittest.TestCase):
+    def test_a_hung_call_becomes_an_error_the_run_reports(self):
+        with mock.patch.object(g.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 120)):
+            with self.assertRaises(RuntimeError) as caught:
+                g.run_gh("pr", "list")
+        self.assertIn("no answer", str(caught.exception))
 
 
 class Settings(unittest.TestCase):

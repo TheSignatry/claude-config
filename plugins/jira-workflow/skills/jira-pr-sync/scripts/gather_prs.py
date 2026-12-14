@@ -2,7 +2,7 @@
 """List recent pull requests in the user's GitHub repos and the Jira keys they reference.
 
 Read-only: it runs `git remote`, `gh pr list`, `gh pr view` and `gh api user`, nothing else.
-Prints JSON to stdout.
+Prints compact JSON to stdout; each repo's settings appear once, under "repo_settings".
 
     gather_prs.py [--since YYYY-MM-DD | --days N] [REPO ...]
 """
@@ -21,22 +21,30 @@ sys.path.insert(0, str(SKILL_DIR.parent / "jira-ticket-flow" / "scripts"))  # th
 from settings import load_or_exit as load_settings  # noqa: E402
 
 PR_FIELDS = "number,title,url,state,isDraft,baseRefName,headRefName,author,createdAt,mergedAt,closedAt,body"
+OPEN_PR_FIELDS = "title,url,headRefName"  # open PRs are only matched to keys
+GH_TIMEOUT = 120  # seconds for one gh call, so one hung call can't stall the whole run
 PR_LIMIT = 200
 GITHUB_COMMIT_CAP = 250  # GitHub returns at most this many commits for one PR
 
 
 def run_gh(*args):
-    result = subprocess.run(["gh", *args], capture_output=True, text=True)
+    try:
+        result = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"gh {args[0]} gave no answer in {GH_TIMEOUT} seconds") from None
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or f"gh {args[0]} failed")
     return result.stdout
 
 
 def github_slug(repo_dir):
-    result = subprocess.run(
-        ["git", "-C", str(repo_dir), "remote", "get-url", "origin"],
-        capture_output=True, text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo_dir), "remote", "get-url", "origin"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     match = re.search(r"github\.com[:/](.+?)(?:\.git)?$", result.stdout.strip())
     return match.group(1) if match else None
 
@@ -55,16 +63,16 @@ def find_repos(config):
     return repos
 
 
-def list_prs(slug, *extra):
-    return json.loads(run_gh("pr", "list", "-R", slug, "--limit", str(PR_LIMIT), "--json", PR_FIELDS, *extra))
+def list_prs(slug, fields, *extra):
+    return json.loads(run_gh("pr", "list", "-R", slug, "--limit", str(PR_LIMIT), "--json", fields, *extra))
 
 
 def repo_listings(slug, in_scope, since):
     """A repo's open PRs and, when in scope, those updated since the window start.
     Open PRs are read from every repo, even when the run is limited to some,
     so a ticket is never called done while a PR elsewhere is still open."""
-    still_open = list_prs(slug, "--state", "open")
-    recent = list_prs(slug, "--state", "all", "--search", f"updated:>={since}") if in_scope else []
+    still_open = list_prs(slug, OPEN_PR_FIELDS, "--state", "open")
+    recent = list_prs(slug, PR_FIELDS, "--state", "all", "--search", f"updated:>={since}") if in_scope else []
     return still_open, recent
 
 
@@ -135,7 +143,7 @@ def main():
     known = {name.lower() for name, _ in repos}
     errors = [{"repo": name, "error": "no repo by that name owned by github_owner under repos_root"}
               for name in args.repos if name.lower() not in known]
-    warnings, pull_requests, open_prs_by_key, unconfigured = [], [], {}, {}
+    warnings, pull_requests, open_prs_by_key, unconfigured, settings_by_repo = [], [], {}, {}, {}
 
     with ThreadPoolExecutor(max_workers=8) as pool:  # each gh call is a network round trip
         futures = [pool.submit(repo_listings, slug, not only or name.lower() in only, since) for name, slug in repos]
@@ -178,9 +186,15 @@ def main():
                 except RuntimeError as error:
                     errors.append({"repo": name, "error": f"commits of #{pr['number']}: {error}"})
 
+            settings_by_repo[name] = {
+                "slug": slug,
+                "configured": repo_config is not None,
+                "dev_branch": repo_settings.get("dev_branch"),
+                "release_branch": release_branch,
+                "default_ticket": repo_settings.get("default_ticket"),
+            }
             pull_requests.append({
                 "repo": name,
-                "slug": slug,
                 "number": pr["number"],
                 "url": pr["url"],
                 "title": pr["title"],
@@ -196,21 +210,18 @@ def main():
                 "release_commits_truncated": truncated,
                 "body_keys": [k for k in jira_keys(pr["body"], project_keys) if k not in linked + release_keys],
                 "summary": first_paragraph(pr["body"]),
-                "configured": repo_config is not None,
-                "dev_branch": repo_settings.get("dev_branch"),
-                "release_branch": release_branch,
-                "default_ticket": repo_settings.get("default_ticket"),
             })
 
     json.dump({
         "since": since,
         "github_login": github_login,
         "pull_requests": pull_requests,
+        "repo_settings": settings_by_repo,
         "open_prs_by_key": open_prs_by_key,
         "unconfigured_repos": {name: sorted(bases) for name, bases in unconfigured.items()},
         "warnings": warnings,
         "errors": errors,
-    }, sys.stdout, indent=2)
+    }, sys.stdout, separators=(",", ":"))
     print()
 
 
