@@ -104,8 +104,9 @@ IT15 Restricted-data scan and the test-fixture name check over each plugin, and
   `description`, `version`, `release_date`), description trigger-language
   quality, relative markdown link integrity, and an IT15 Restricted-data scan
   (SSNs, payment card numbers, bank/account numbers, credentials/keys) across
-  every text file in the skill, HTML, CSS, CSV, and files with no suffix
-  included. Any Restricted-data finding hard-fails the
+  every UTF-8 file in the skill, whatever its suffix (binaries are skipped,
+  as are local files git ignores that never ship, such as a `.env` or
+  `state/` data). Any Restricted-data finding hard-fails the
   build; matched values are always masked in the output. Also enforces the
   folder-structure standard above: frontmatter must not nest `version`/
   `release_date` (or anything else) under a `metadata:` block, `_exclude/CHANGELOG.md`

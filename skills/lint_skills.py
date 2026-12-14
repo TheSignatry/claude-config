@@ -21,9 +21,10 @@ For every immediate subdirectory of skills/ (each a skill package), checks:
      path is expected, not just that it is) — entries missing one, and
      entries that no longer appear anywhere in the skill's text (stale),
      are both flagged.
-  4. A Restricted-data scan (per IT15) of every text file in the skill
-     (SCAN_EXTS: Markdown, code, JSON, HTML, CSS, CSV, config samples,
-     and files with no suffix; anything that isn't UTF-8 is skipped):
+  4. A Restricted-data scan (per IT15) of every UTF-8 file in the skill,
+     whatever its suffix (images, fonts, and other binaries are skipped,
+     as is a file git ignores that package_skill.py also leaves out, such
+     as a local .env or anything in state/):
      SSNs, payment card numbers, bank/account/routing numbers, and
      credentials/keys/private-key blocks. Any hit hard-fails the build.
      Matched values are never printed in full, only masked.
@@ -53,12 +54,14 @@ SEVERITY_WARNING = "WARNING"
 SEVERITY_CRITICAL = "CRITICAL"  # restricted-data findings (IT15)
 
 TEXT_EXTS = {".md", ".py", ".json", ".txt", ".yaml", ".yml", ".js", ".ts", ".sh", ".svg"}
-# The Restricted-data scan reads more than the budget counts as text: page templates, styles,
-# CSV catalogs, config samples, and files with no suffix ("") such as .gitattributes.
-SCAN_EXTS = TEXT_EXTS | {".mjs", ".css", ".html", ".csv", ".toml", ".example", ""}
 # The only file allowed to live in a skill's state/ directory in the repo.
 # Kept in sync with package_skill.py's STATE_KEEP_FILES.
 STATE_KEEP_FILES = {".gitkeep"}
+# Files package_skill.py never ships: a local .env or .env.* file, and state/ data. The
+# Restricted-data scan skips one only when git also ignores it, so it is never committed either.
+# Kept in sync with package_skill.py's EXCLUDE_FILE_NAMES, EXCLUDE_FILE_PREFIXES, and state/ rule.
+LOCAL_ENV_NAMES = {".env"}
+LOCAL_ENV_PREFIXES = (".env.",)
 
 SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]*:")
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)[^)]*\)")
@@ -637,16 +640,21 @@ def lint_skill(skill_dir, schema, allowlist=None):
                 )
             )
 
-    issues.extend(scan_files(skill_dir, SCAN_EXTS))
+    issues.extend(scan_files(skill_dir))
     return issues
 
 
-def scan_files(folder, extensions, prefix=""):
-    """The Restricted-data scan (IT15) of every UTF-8 file under folder whose suffix is in
-    extensions, as CRITICAL issues naming each file from folder's parent, after prefix."""
+def scan_files(folder, prefix=""):
+    """The Restricted-data scan (IT15) of every UTF-8 file under folder, as CRITICAL issues
+    naming each file from folder's parent, after prefix. Files that aren't UTF-8 (images,
+    fonts, zips) are skipped, and so are local files that are never committed or shipped."""
+    ignored = git_ignored_files(folder)
     issues = []
     for file_path in sorted(folder.rglob("*")):
-        if not file_path.is_file() or file_path.suffix.lower() not in extensions:
+        if not file_path.is_file():
+            continue
+        relative = file_path.relative_to(folder)
+        if relative in ignored and never_shipped(relative):
             continue
         try:
             content = file_path.read_text(encoding="utf-8")
@@ -655,6 +663,27 @@ def scan_files(folder, extensions, prefix=""):
         for path, lineno, rule in scan_restricted_data(file_path.relative_to(folder.parent), content):
             issues.append((SEVERITY_CRITICAL, f"{prefix}{path}:{lineno}: {rule}"))
     return issues
+
+
+def never_shipped(relative):
+    """True for a path package_skill.py leaves out of every zip: a local env file or state/ data."""
+    in_state = "state" in relative.parts[:-1] and relative.name not in STATE_KEEP_FILES
+    return relative.name in LOCAL_ENV_NAMES or relative.name.startswith(LOCAL_ENV_PREFIXES) or in_state
+
+
+def git_ignored_files(folder):
+    """Paths, relative to folder, of the files under it that git ignores. Empty when git is
+    missing or folder isn't in a work tree, so everything is scanned rather than guessed at."""
+    try:
+        proc = subprocess.run(
+            ["git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"],
+            cwd=folder, capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if proc.returncode != 0:
+        return set()
+    return {Path(name) for name in proc.stdout.split("\0") if name}
 
 
 def discover_plugins(skills_root):
@@ -668,7 +697,7 @@ def discover_plugins(skills_root):
 def lint_plugin(plugin_dir, skills_root):
     """The Restricted-data scan (IT15) of every text file in a plugin, and the
     fixture-name check on its tests/, with the profile from skills_root."""
-    issues = scan_files(plugin_dir, SCAN_EXTS, prefix="plugins/")
+    issues = scan_files(plugin_dir, prefix="plugins/")
     issues.extend(check_fixture_names(plugin_dir, skills_root / "acos-aboutme" / "state" / "profile.json"))
     return issues
 
