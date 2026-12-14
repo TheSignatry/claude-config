@@ -151,12 +151,22 @@ class Login(unittest.TestCase):
 
 
 class FindRepos(unittest.TestCase):
-    def test_a_missing_repos_folder_stops_with_a_settings_message(self):
+    def test_a_missing_repos_folder_raises_a_settings_error(self):
         with tempfile.TemporaryDirectory() as folder:
             config = dict(CONFIG, repos_root=str(Path(folder) / "gone"))
-            with self.assertRaises(SystemExit) as caught:
+            with self.assertRaises(settings.SettingsError) as caught:
                 g.find_repos(config)
-        self.assertIn("jira-ticket-flow settings: 'repos_root'", str(caught.exception))
+        self.assertIn("'repos_root'", str(caught.exception))
+
+    def test_main_stops_with_the_settings_message(self):
+        missing = settings.SettingsError("'repos_root' /gone is not a folder")
+        with mock.patch.object(g, "load_settings", return_value=CONFIG), \
+                mock.patch.object(g, "run_gh", return_value="me\n"), \
+                mock.patch.object(g, "find_repos", side_effect=missing), \
+                mock.patch.object(sys, "argv", ["gather_prs.py"]):
+            with self.assertRaises(SystemExit) as caught:
+                g.main()
+        self.assertEqual(str(caught.exception), "jira-ticket-flow settings: 'repos_root' /gone is not a folder")
 
 
 class RunGh(unittest.TestCase):

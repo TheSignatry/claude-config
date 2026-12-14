@@ -16,6 +16,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 SETTINGS = Path.home() / ".claude" / "state" / "jira-ticket-flow" / "settings.json"
 DECLINED = SETTINGS.with_name("setup-declined")  # the session-start hook skips its setup offer while this exists
@@ -99,7 +100,12 @@ def load_or_exit() -> dict:
     try:
         return load()
     except SettingsError as error:
-        sys.exit(f"jira-ticket-flow settings: {error}")
+        exit_with(error)
+
+
+def exit_with(error: SettingsError) -> NoReturn:
+    """End a command-line script with a settings problem, worded the same everywhere."""
+    sys.exit(f"jira-ticket-flow settings: {error}")
 
 
 def save(settings: object, path: Path = SETTINGS) -> None:

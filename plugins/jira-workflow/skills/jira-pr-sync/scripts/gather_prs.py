@@ -18,7 +18,7 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR.parent / "jira-ticket-flow" / "scripts"))  # the shared settings loader
-from settings import load_or_exit as load_settings  # noqa: E402
+from settings import SettingsError, exit_with, load_or_exit as load_settings  # noqa: E402
 
 PR_FIELDS = "number,title,url,state,isDraft,baseRefName,headRefName,author,createdAt,mergedAt,closedAt,body"
 OPEN_PR_FIELDS = "title,url,headRefName"  # open PRs are only matched to keys
@@ -53,8 +53,8 @@ def find_repos(config):
     """Every git repo under repos_root whose origin is owned by github_owner."""
     root = Path(config["repos_root"])
     if not root.is_dir():
-        sys.exit(f"jira-ticket-flow settings: 'repos_root' {root} is not a folder; "
-                 "fix it with /jira-workflow:jira-ticket-flow setup")
+        raise SettingsError(f"'repos_root' {root} is not a folder; "
+                            "fix it with /jira-workflow:jira-ticket-flow setup")
     owner = config["github_owner"].lower() + "/"
     repos = []
     for repo_dir in sorted(root.iterdir()):
@@ -141,7 +141,10 @@ def main():
     except RuntimeError as error:
         sys.exit(f"gh api user failed (is gh signed in?): {error}")
 
-    repos = find_repos(config)
+    try:
+        repos = find_repos(config)
+    except SettingsError as error:
+        exit_with(error)
     only = {name.lower() for name in args.repos}
     known = {name.lower() for name, _ in repos}
     errors = [{"repo": name, "error": "no repo by that name owned by github_owner under repos_root"}
