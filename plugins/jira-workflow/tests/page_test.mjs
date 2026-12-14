@@ -478,7 +478,7 @@ for (const [name, servers, words] of [
 {
   const t = await run(setup({items: one, auto: {1: spec()}, jira: null}));
   check('a page without connector access says so', () => {
-    assert.match(t.ids.dbnote.textContent, /Apply in Jira is off: this page may not have access to your connectors here/);
+    assert.match(t.ids.dbnote.textContent, /Apply in Jira is off: this page may not have access to your connectors\. Approve here/);
     assert.match(t.ids.dbnote.textContent, /check the page's declaration/);
   });
 }

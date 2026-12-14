@@ -19,7 +19,7 @@ const WORDS = {approve: 'Approved', reject: 'Rejected', posted: 'Marked posted'}
 let db = null;
 let jira = null;
 let me = null;
-let jiraMissing = '';  // why Apply in Jira is off, when the connector wasn't found
+let jiraMissing = '';  // why Apply in Jira is off: no connector access, or the connector wasn't found
 
 const noDb = setTimeout(() => {
   if (!db) note.textContent = 'Approval controls are not available in this view. Approve by number in the Claude Code chat.';
@@ -657,7 +657,7 @@ use('db').then(found => {
   };
   use('mcp').then(async found => {
     // Some views aren't granted connectors at all; a page whose declaration lost them looks the same.
-    if (!found) return missing('this page may not have access to your connectors here', "the page's declaration");
+    if (!found) return missing('this page may not have access to your connectors', "the page's declaration");
     const listed = await found.listTools(DATA.server);
     if (listed.servers.some(s => s.server === DATA.server)) enableJira(found);
     else missing(`no connector named "${DATA.server}" was found`);
