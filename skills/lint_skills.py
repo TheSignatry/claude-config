@@ -21,7 +21,9 @@ For every immediate subdirectory of skills/ (each a skill package), checks:
      path is expected, not just that it is) — entries missing one, and
      entries that no longer appear anywhere in the skill's text (stale),
      are both flagged.
-  4. A Restricted-data scan (per IT15) of every text file in the skill:
+  4. A Restricted-data scan (per IT15) of every text file in the skill
+     (SCAN_EXTS: Markdown, code, JSON, HTML, CSS, CSV, config samples,
+     and files with no suffix; anything that isn't UTF-8 is skipped):
      SSNs, payment card numbers, bank/account/routing numbers, and
      credentials/keys/private-key blocks. Any hit hard-fails the build.
      Matched values are never printed in full, only masked.
@@ -51,7 +53,9 @@ SEVERITY_WARNING = "WARNING"
 SEVERITY_CRITICAL = "CRITICAL"  # restricted-data findings (IT15)
 
 TEXT_EXTS = {".md", ".py", ".json", ".txt", ".yaml", ".yml", ".js", ".ts", ".sh", ".svg"}
-PLUGIN_TEXT_EXTS = TEXT_EXTS | {".mjs", ".css"}  # the jira-workflow plugin's page tests and styles
+# The Restricted-data scan reads more than the budget counts as text: page templates, styles,
+# CSV catalogs, config samples, and files with no suffix ("") such as .gitattributes.
+SCAN_EXTS = TEXT_EXTS | {".mjs", ".css", ".html", ".csv", ".toml", ".example", ""}
 # The only file allowed to live in a skill's state/ directory in the repo.
 # Kept in sync with package_skill.py's STATE_KEEP_FILES.
 STATE_KEEP_FILES = {".gitkeep"}
@@ -633,7 +637,7 @@ def lint_skill(skill_dir, schema, allowlist=None):
                 )
             )
 
-    issues.extend(scan_files(skill_dir, TEXT_EXTS))
+    issues.extend(scan_files(skill_dir, SCAN_EXTS))
     return issues
 
 
@@ -664,7 +668,7 @@ def discover_plugins(skills_root):
 def lint_plugin(plugin_dir, skills_root):
     """The Restricted-data scan (IT15) of every text file in a plugin, and the
     fixture-name check on its tests/, with the profile from skills_root."""
-    issues = scan_files(plugin_dir, PLUGIN_TEXT_EXTS, prefix="plugins/")
+    issues = scan_files(plugin_dir, SCAN_EXTS, prefix="plugins/")
     issues.extend(check_fixture_names(plugin_dir, skills_root / "acos-aboutme" / "state" / "profile.json"))
     return issues
 

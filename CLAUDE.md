@@ -147,6 +147,7 @@ come first because the judgment checks below consume their output:
 
 `lint_skills.py`'s Restricted-data scan (IT15) covers SSNs, payment cards,
 bank/account numbers, and credentials across every skill's and every
-plugin's (`plugins/`) text files — a backstop, not the only safeguard.
+plugin's (`plugins/`) text files (HTML, CSS, CSV, and files with no suffix
+included) — a backstop, not the only safeguard.
 Anything Restricted found outside a skill (donor SSNs, health/financial detail, Board-only material) should never be
 processed — stop and point to IT15/IT14 Policy 10.

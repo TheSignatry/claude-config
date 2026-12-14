@@ -104,14 +104,14 @@ IT15 Restricted-data scan and the test-fixture name check over each plugin, and
   `description`, `version`, `release_date`), description trigger-language
   quality, relative markdown link integrity, and an IT15 Restricted-data scan
   (SSNs, payment card numbers, bank/account numbers, credentials/keys) across
-  every text file in the skill. Any Restricted-data finding hard-fails the
+  every text file in the skill, HTML, CSS, CSV, and files with no suffix
+  included. Any Restricted-data finding hard-fails the
   build; matched values are always masked in the output. Also enforces the
   folder-structure standard above: frontmatter must not nest `version`/
   `release_date` (or anything else) under a `metadata:` block, `_exclude/CHANGELOG.md`
   must exist and be non-empty, and no changelog/revision-history section may
-  remain inline in `SKILL.md`. Each plugin under `plugins/` gets the IT15 scan
-  (`.mjs` and `.css` included) and the test-fixture name check, under its own
-  `plugins/{name}` line.
+  remain inline in `SKILL.md`. Each plugin under `plugins/` gets the same IT15
+  scan and the test-fixture name check, under its own `plugins/{name}` line.
 - **`skills/skill_budget_audit.py`** — advisory only (never blocks a build,
   unlike lint): estimates how much of a skill's content loads into Claude's
   context and flags ways to reduce it — a `SKILL.md` body that's an outlier
