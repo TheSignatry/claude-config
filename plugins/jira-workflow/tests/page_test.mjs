@@ -260,8 +260,8 @@ const spec = over => ({key: 'PROJ-1', flow: FLOW, status_from: 'To Do', status_t
                        fields: null, new_ticket: null, created: CREATED, ...over});
 const one = [{id: 1, state: 'pending', ticket: 'PROJ-1', change: 'x', comment: false}];
 
-async function page({auto, tickets, search, meta = null, renderId = '20261211T193000000000-aaaa1111', cardItems = one}) {
-  return run(setup({items: cardItems, auto: {1: auto}, jira: fakeJira({tickets, search}), meta, renderId}));
+async function page({auto, tickets, search, meta = null, renderId = '20261211T193000000000-aaaa1111', cardItems = one, records = {}}) {
+  return run(setup({items: cardItems, auto: {1: auto}, jira: fakeJira({tickets, search}), meta, renderId, records}));
 }
 
 {
@@ -357,6 +357,44 @@ async function page({auto, tickets, search, meta = null, renderId = '20261211T19
   await act(t.cards[0], 'prepare');
   await act(t.cards[0], 'apply-now');
   check('a ticket an earlier try made is used, not made again', () => {
+    assert.equal(t.jira.writes.length, 0);
+    assert.equal(t.store[1].action, 'done');
+    assert.equal(t.store[1].created_key, 'PROJ-7');
+  });
+}
+
+{
+  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd'};
+  const search = [];
+  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}), tickets: {}, search});
+  await act(t.cards[0], 'prepare');
+  check('with no earlier ticket, Prepare offers to create one', () => {
+    assert.match(confirmLines(t.cards[0])[0], /^Create a PROJ Task, "Retry uploads"/);
+  });
+  search.push({key: 'PROJ-7', fields: {summary: 'Retry uploads'}});  // made elsewhere between Prepare and Apply now
+  await act(t.cards[0], 'apply-now');
+  check('a ticket made after Prepare is found at Apply now, not made again', () => {
+    assert.equal(t.jira.writes.length, 0);
+    assert.equal(t.store[1].action, 'done');
+    assert.equal(t.store[1].created_key, 'PROJ-7');
+    assert.ok(t.store[1].notes.includes('used PROJ-7, created earlier'));
+  });
+}
+
+{
+  const ticket = {project: 'PROJ', type: 'Task', summary: 'Retry uploads', description: 'd'};
+  const records = {1: {id: 1, action: 'applying', item_updated: 'u1', at: '2026-12-11T18:00:00Z', created_key: 'PROJ-7'}};
+  const t = await page({auto: spec({key: 'NEW-1', status_to: null, status_from: null, new_ticket: ticket}),
+                        tickets: {}, search: [], records});
+  check('a stopped try with a saved ticket key offers Try again', () => {
+    assert.equal(t.cards[0].querySelector('.decided').querySelector('[data-act=retry]').hidden, false);
+  });
+  await act(t.cards[0], 'retry');
+  check('Try again uses the saved ticket key', () => {
+    assert.match(confirmLines(t.cards[0])[0], /^Use PROJ-7, which you already created/);
+  });
+  await act(t.cards[0], 'apply-now');
+  check('and Apply now makes no second ticket', () => {
     assert.equal(t.jira.writes.length, 0);
     assert.equal(t.store[1].action, 'done');
     assert.equal(t.store[1].created_key, 'PROJ-7');
