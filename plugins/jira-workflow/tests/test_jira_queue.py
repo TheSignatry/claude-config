@@ -11,6 +11,7 @@ All data here is synthetic.
 import copy
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -363,6 +364,34 @@ class QueueErrors(unittest.TestCase):
                     q.page_asset("queue_page.js")
                 with self.assertRaisesRegex(q.QueueError, "cannot render the queue page"):
                     q.page_asset("queue_page.css")
+
+
+class CommandLine(unittest.TestCase):
+    """The script's own errors end it with their message, and leave queue.json as it was."""
+
+    def run_script(self, *args, stdin=""):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home)
+        queue_file = Path(home) / ".claude" / "state" / "jira-ticket-flow" / "queue.json"
+        queue_file.parent.mkdir(parents=True)
+        queue_file.write_text(json.dumps({"next_id": 1, "items": []}), encoding="utf-8")
+        before = queue_file.read_bytes()
+        result = subprocess.run([sys.executable, str(Path(q.__file__)), *args], input=stdin, capture_output=True,
+                                text=True, env={"HOME": home, "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(queue_file.read_bytes(), before)
+        return result
+
+    def test_bad_drafts_on_stdin_are_named(self):
+        result = self.run_script("add", stdin="[{")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not read the drafts from stdin", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_an_unknown_number_is_named(self):
+        result = self.run_script("show", "999")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no queue item numbered 999", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 class Render(unittest.TestCase):
