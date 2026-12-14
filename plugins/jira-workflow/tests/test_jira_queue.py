@@ -288,6 +288,31 @@ class PickupPaths(unittest.TestCase):
         self.assertEqual(report["stale"], [])
         self.assertEqual(row["state"], "rejected")
 
+    def test_a_key_outside_the_rows_project_comes_back_unverified(self):
+        other = {"project": "OTHER", "type": "Task", "summary": "s", "description": "d"}
+        drafts = {"another project": {"new_ticket": other},
+                  "no new ticket": {"status_to": "In Progress"},
+                  "a new ticket that isn't an object": {"new_ticket": "PROJ"}}
+        for name, draft in drafts.items():
+            with self.subTest(name):
+                queue, row = self.queued(**draft)
+                report = q.apply_decisions(queue, [{"id": row["id"], "action": "applying",
+                                                    "item_updated": row["drafted"], "created_key": "PROJ-500"}])
+                entry = report["interrupted"][0]
+                self.assertEqual(entry["unverified_key"], "PROJ-500")
+                self.assertNotIn("created_key", entry)
+                self.assertIn("check it in Jira", entry["note"])
+
+    def test_something_that_isnt_a_ticket_key_is_dropped_unrepeated(self):
+        queue, row = self.queued(new_ticket={"project": "PROJ", "type": "Task", "summary": "s", "description": "d"})
+        for junk in ["PROJ-500</b>", 500, ["PROJ-500"]]:
+            with self.subTest(junk=junk):
+                report = q.apply_decisions(queue, [{"id": row["id"], "action": "applying",
+                                                    "item_updated": row["drafted"], "created_key": junk}])
+                entry = report["interrupted"][0]
+                self.assertEqual(set(entry), {"id", "note"})
+                self.assertNotIn("500", entry["note"])
+
     def test_approving_a_row_with_no_comment_makes_it_ready(self):
         queue, row = self.queued(status_to="In Progress")
         report = q.apply_decisions(queue, [{"id": row["id"], "action": "approve", "item_updated": row["drafted"]}])

@@ -251,6 +251,27 @@ def done_notes(item: dict, decision: dict) -> list[str]:
     return found
 
 
+def interrupted_entry(n: int, item: dict, key: object) -> dict:
+    """An interrupted row as step 0 reports it. A ticket key the page sent stays created_key only
+    when it is in the row's new-ticket project. Any other ticket key (perhaps from before a
+    redraft) comes back as unverified_key, and anything that isn't a ticket key is dropped
+    unrepeated; both carry a note, so Claude checks Jira before creating anything."""
+    entry = {"id": n}
+    if key is None or key == "":
+        return entry
+    match = TICKET_KEY.match(key) if isinstance(key, str) else None
+    if not match:
+        entry["note"] = "the page sent something that isn't a ticket key; check Jira for a ticket it made"
+        return entry
+    new_ticket = item.get("new_ticket")
+    if isinstance(new_ticket, dict) and match.group(1) == new_ticket.get("project"):
+        entry["created_key"] = key
+    else:
+        entry["unverified_key"] = key
+        entry["note"] = f"{key} is not in this row's new-ticket project; check it in Jira before using it"
+    return entry
+
+
 def apply_decisions(queue: dict, decisions: list) -> dict:
     """Apply page decisions that still fit the queue. Edited wording, rows with no
     comment, and "posted" claims are only reported: Claude checks and carries them out.
@@ -282,10 +303,7 @@ def apply_decisions(queue: dict, decisions: list) -> dict:
             continue
         if action == "applying" and item is not None:
             # The page may have changed Jira: report it, and any ticket it made, whatever happened to the row.
-            entry = {"id": n}
-            if isinstance(decision.get("created_key"), str) and decision["created_key"]:
-                entry["created_key"] = decision["created_key"]
-            report["interrupted"].append(entry)
+            report["interrupted"].append(interrupted_entry(n, item, decision.get("created_key")))
             continue
         reason = stale_reason(item, decision)
         if reason:
