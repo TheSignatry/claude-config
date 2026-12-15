@@ -371,6 +371,7 @@ function build(card, id) {
     parts.push(controls(id, s));
   }
   if (busyIds.has(id)) parts.push(el('p', {className: 'working', attrs: {role: 'status'}, textContent: (phases.get(id) || 'Saving') + '…'}));
+  if (plans.has(id) && !sameDraft(id, plans.get(id).drafted)) { plans.delete(id); setError(id, DRAFT_CHANGED); }
   const err = errors.get(id);
   if (err) {
     parts.push(enter(el('p', {className: 'err', attrs: {role: 'alert'}, textContent: err.text}), err.at));
@@ -806,6 +807,14 @@ function jiraError(err, write) {
 }
 
 const OUT_OF_DATE = 'This page is older than the latest version, so it can\'t act in Jira. Reload it.';
+const DRAFT_CHANGED = 'This draft changed after you checked it. Check it again.';
+
+// A plan holds only for the draft it was made from. Rows and drafts arrive in separate
+// snapshots, so both must still carry the stamp.
+function sameDraft(id, stamp) {
+  const row = rows.get(id), draft = drafts.get(id);
+  return !!(stamp && row && draft && row.drafted === stamp && draft.drafted === stamp);
+}
 
 // A row that can't go on as it stands: say why, and offer Close as failed unless it only waits.
 function stop(id, text, extra) {
@@ -835,6 +844,7 @@ async function prepareTicket(id, spec) {
 async function prepare(id) {
   if (!jira || !config) return;
   const spec = specOf(id);
+  const stamp = (rows.get(id) || {}).drafted;
   notice = null;
   phase(id, 'Checking Jira');
   busy(id, true);
@@ -876,7 +886,7 @@ async function prepare(id) {
       }
       plan = {commentId, from: issue.status};
     }
-    plans.set(id, {lines, plan, at: Date.now()});
+    plans.set(id, {lines, plan, at: Date.now(), drafted: stamp});
   } catch (err) {
     stop(id, jiraError(err, false));
   } finally {
@@ -920,6 +930,7 @@ async function applyNow(id) {
   if (!prepared) return;
   const plan = prepared.plan;
   plans.delete(id);
+  if (!sameDraft(id, prepared.drafted)) { setError(id, DRAFT_CHANGED); paintAll(); return; }
   setError(id, '');
   phase(id, 'Making the change in Jira');
   try {

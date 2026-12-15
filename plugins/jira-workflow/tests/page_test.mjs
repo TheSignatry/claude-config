@@ -596,6 +596,23 @@ test('a cached read never claims the render or acts in Jira', async () => {
   assert.deepEqual(jira.writes, []);
 });
 
+test('Apply now refuses a draft that changed after the check', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', summary: 'Old name'}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {fields: {summary: 'New name'}, base: {summary: 'Old name'}})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  const apply = btn(card(page, 1), 'Apply now');
+  // Claude redrafts the row; the drafts snapshot lands before the rows one.
+  page.db.store.drafts[1] = draft(1, {drafted: 'd1b', fields: {summary: 'Another name'}, base: {summary: 'Old name'}});
+  page.db.emit('drafts'); await settle();
+  apply.fire('click'); await settle();
+  assert.deepEqual(jira.writes, []);
+  page.db.store.rows[1] = row(1, 'TT-1', {drafted: 'd1b'});
+  page.db.emit('rows'); await settle();
+  assert.match(card(page, 1).allText, /This draft changed after you checked it/);
+  assert.equal(btn(card(page, 1), 'Apply now'), null, 'the old plan is gone');
+  assert.equal(page.db.store.choices[1], undefined);
+});
+
 if (OPS_PATH) {
   test('rows written by jira_queue.py prepare show on the page', async () => {
     const ops = JSON.parse(fs.readFileSync(OPS_PATH, 'utf8')).db_write_calls.flat();
