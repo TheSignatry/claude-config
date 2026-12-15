@@ -85,6 +85,7 @@ import base64
 import datetime as dt
 import hashlib
 import html
+import itertools
 import json
 import re
 import sys
@@ -399,7 +400,19 @@ def status(db: dict) -> dict:
 
 
 def batches(ops: list[dict]) -> list[list[dict]]:
-    return [ops[i:i + BATCH] for i in range(0, len(ops), BATCH)]
+    """The ops as db_write calls of at most BATCH. One row's ops (rows/{n}, drafts/{n}, choices/{n},
+    always next to each other) never span two calls, so a call refused or never sent can't leave
+    half a row: a row without its draft, or a draft whose row was pruned."""
+    calls, current = [], []
+    for _, group in itertools.groupby(ops, key=lambda op: op["path"] if op["path"].startswith("meta/") else op["path"].split("/", 1)[1]):
+        group = list(group)
+        if current and len(current) + len(group) > BATCH:
+            calls.append(current)
+            current = []
+        current += group
+    if current:
+        calls.append(current)
+    return calls
 
 
 def esc(value: object) -> str:

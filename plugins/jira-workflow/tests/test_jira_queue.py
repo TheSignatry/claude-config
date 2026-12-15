@@ -37,6 +37,17 @@ def doc(id_, data, version=1):
     return {"id": str(id_), "data": data, "version": version}
 
 
+def rows_split_across_calls(calls):
+    """Rows whose ops land in more than one db_write call, and calls over the limit."""
+    where = {}
+    for n, call in enumerate(calls):
+        for op in call:
+            if not op["path"].startswith("meta/"):
+                where.setdefault(op["path"].split("/", 1)[1], set()).add(n)
+    split = sorted(row for row, seen in where.items() if len(seen) > 1)
+    return split, [len(call) for call in calls if len(call) > jq.BATCH]
+
+
 def empty_db(**kw):
     db = {"rows": {}, "choices": {}, "meta": {}}
     for name, docs in kw.items():
@@ -119,6 +130,23 @@ class Prepare(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][0], {"op": "set", "path": "meta/next", "data": {"value": 31}, "ifVersion": 2})
         self.assertEqual(report["queued"], list(range(1, 31)))
+
+    def test_a_rows_writes_share_one_call(self):
+        for count in (25, 30):
+            ops, _ = self.ops(empty_db(meta=[doc("next", {"value": 1}, 2)]), *[draft(moment=f"m{i}") for i in range(count)])
+            calls = jq.batches(ops)
+            self.assertEqual(rows_split_across_calls(calls), ([], []))
+            self.assertEqual(calls[0][0]["path"], "meta/next")
+            self.assertEqual(sum(map(len, calls)), len(ops))
+        pending = [doc(i, {"id": i, "ticket": "PROJ-1", "source": "ticket-flow", "moment": f"m{i}", "drafted": "d",
+                           "draft_version": 1, "body_hash": "old", "logged": False}) for i in range(1, 27)]
+        ops, report = self.ops(empty_db(rows=pending), *[draft(moment=f"m{i}") for i in range(1, 27)])
+        self.assertEqual(len(report["replaced"]), 26)
+        self.assertEqual(rows_split_across_calls(jq.batches(ops)), ([], []))
+
+    def test_small_runs_stay_in_one_call(self):
+        ops, _ = self.ops(empty_db(meta=[doc("next", {"value": 1}, 2)]), draft())
+        self.assertEqual(jq.batches(ops), [ops])
 
     def test_pending_row_is_replaced_in_place(self):
         row = {"id": 7, "ticket": "PROJ-1", "source": "ticket-flow", "moment": "start", "drafted": "d1",
@@ -204,6 +232,16 @@ class Status(unittest.TestCase):
         self.assertEqual((report["open"], report["to_log"], report["log_ops"]), ([], [], []))
         # Row 5's choice wasn't read, so it is left: deleting it would need its version.
         self.assertEqual([(o["path"], o["ifVersion"]) for o in report["prune_ops"]], [("rows/5", 3), ("drafts/5", 1)])
+
+    def test_a_pruned_rows_deletes_share_one_call(self):
+        logged = {"drafted": "a", "draft_version": 1, "logged": True, "closed": "2026-01-01T10:00:00.000Z"}
+        rows = [doc(i, {"id": i, "ticket": "PROJ-1", **logged}) for i in range(1, 18)]
+        choices = [doc(i, {"action": "done", "item_updated": "a", "at": "2026-01-01T10:00:00.000Z"}) for i in range(1, 18)]
+        ops = jq.status(empty_db(rows=rows, choices=choices))["prune_ops"]
+        self.assertEqual(len(ops), 51)
+        calls = jq.batches(ops)
+        self.assertEqual([len(call) for call in calls], [48, 3])
+        self.assertEqual(rows_split_across_calls(calls), ([], []))
 
     def test_cutoff_is_thirty_days_ago_as_the_page_writes_times(self):
         stamp = jq.cutoff()
