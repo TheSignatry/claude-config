@@ -265,6 +265,58 @@ class PageAsset(unittest.TestCase):
                     jq.page_asset("queue_page.css")
 
 
+
+class PageFreshness(unittest.TestCase):
+    """prepare tells Claude when the live page was built from other code or another declaration."""
+
+    def db(self, render_id=None):
+        return empty_db(meta=[doc("render", {"id": render_id})] if render_id else [])
+
+    def test_render_id_keeps_the_page_format_and_ends_with_the_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = CommandLine.run_script(self, "render", "--out", tmp)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        render_id = out.stdout.split("render id:", 1)[1].strip()
+        self.assertRegex(render_id, r"^\d{8}T\d{12}-[0-9a-f]+$")  # renderTime() in queue_page.js
+        self.assertTrue(render_id.endswith("-" + jq.page_hash("Atlassian MCP")))
+        self.assertEqual(jq.page_state(self.db(render_id), "Atlassian MCP"), "current")
+
+    def test_other_or_missing_pages_need_publishing(self):
+        self.assertEqual(jq.page_state(self.db(), "Atlassian MCP"), "publish and declare")
+        self.assertEqual(jq.page_state(self.db("20261214T120000000000-1a2b3c4d"), "Atlassian MCP"), "publish and declare")
+        current = "20261214T120000000000-" + jq.page_hash("Atlassian MCP")
+        self.assertEqual(jq.page_state(self.db(current), "Jira (Work)"), "publish and declare")
+
+    def test_hash_follows_the_code_and_the_declaration(self):
+        before = jq.page_hash("Atlassian MCP")
+        with mock.patch.object(jq, "PAGE_TOOLS", jq.PAGE_TOOLS[:-1]):
+            self.assertNotEqual(jq.page_hash("Atlassian MCP"), before)
+        with mock.patch.object(jq, "page_asset", lambda name: "/* other code */"):
+            self.assertNotEqual(jq.page_hash("Atlassian MCP"), before)
+
+    def test_unreadable_page_files_say_unknown(self):
+        def missing(name):
+            raise jq.QueueError("cannot render the queue page: gone")
+        with mock.patch.object(jq, "page_asset", missing):
+            self.assertEqual(jq.page_state(self.db("x"), "Atlassian MCP"), "unknown")
+
+    def test_declaration_names_the_connector_and_its_tools(self):
+        out = CommandLine.run_script(self, "declaration")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        server = json.loads(out.stdout)["mcp"]["servers"][0]
+        self.assertEqual(server["server"], "Atlassian MCP")
+        self.assertIn("createJiraIssue", server["tools"])
+        self.assertIn("executeWrite", server["tools"])
+
+    def test_prepare_reports_the_page(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"rows": [], "choices": [], "meta": []}, f)
+        self.addCleanup(Path(f.name).unlink)
+        out = CommandLine.run_script(self, "prepare", "--db", f.name, stdin=json.dumps([draft()]))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout)["report"]["page"], "publish and declare")
+
+
 class Settings(unittest.TestCase):
     def raw(self):
         return json.loads(FIXTURE.read_text(encoding="utf-8"))

@@ -11,8 +11,9 @@ to the db: Claude runs the db reads and writes this script prints.
   jira_queue.py prepare --db FILE < drafts.json   print the db_write ops that queue them
   jira_queue.py status --db FILE                  open rows, rows to log, and the ops after logging
   jira_queue.py render --out DIR                  write the page to DIR/index.html, print its render id
+  jira_queue.py declaration                       print the page's capability declaration
 
-check, prepare, and render read the settings (settings.py) and stop if they are missing
+check, prepare, render, and declaration read the settings (settings.py) and stop if they are missing
 or broken; status reads only the db.
 
 The db (one writer per document):
@@ -29,7 +30,9 @@ The db (one writer per document):
   meta/next      Claude. {"value": next row number}.
   meta/config    Claude. {"site", "base", "projects": {"PROJ": {"flow": [...]}}, "hash"}. The
                  connector's name is in the page itself (render), so it is set in one place.
-  meta/render    The page claims it for its render id; Claude saves it after a publish.
+  meta/render    The page claims it for its render id; Claude saves it after a publish. A
+                 render id is the render's UTC time, then a hash of the page's code and
+                 declaration, so prepare can tell when the live page was built from others.
 
 A row's state comes from its decision: none is pending; approve on a comment row is
 waiting for the user to post; done is posted; reject, rejected; failed, failed; applying,
@@ -51,19 +54,12 @@ day before the row was queued, so a retry never makes a duplicate. It saves "app
 and "done" after. It acts only while meta/render holds its render id or an older one, so
 a tab left open on an older render can't write to Jira.
 
-Remaking the queue page, if its artifact is gone: publish the rendered page as a new
-artifact titled "Jira update queue", save its slug and url to artifact.json in the state
-folder, then declare_capabilities with the whole declaration (read_declaration first),
-with the settings' connector as server:
-  {"db": {"rules": [{"path": "rows", "read": "owner", "write": "owner"},
-                    {"path": "drafts", "read": "owner", "write": "owner"},
-                    {"path": "choices", "read": "owner", "write": "owner"},
-                    {"path": "meta", "read": "owner", "write": "owner"}]},
-   "mcp": {"servers": [{"server": "Atlassian MCP", "tools": ["atlassianUserInfo",
-     "getJiraIssue", "listJiraIssueComments", "transitionJiraIssue", "editJiraIssue",
-     "createJiraIssue", "searchJiraIssuesUsingJql", "executeWrite"]}]}}
-The page calls executeWrite only with createJiraIssueLink, to make a new ticket's links.
-Then save the render id.
+Publishing the page: declaration prints its whole declaration, with the settings' connector
+as the server. The page calls executeWrite only with createJiraIssueLink, to make a new
+ticket's links. prepare's report says "page": "current"; "publish and declare" when the live
+page was built from other code, another declaration, or another connector name (a plugin
+update or rollback, or a settings change); or "unknown" when the page's files can't be read.
+references/queue.md has the steps.
 
 A draft (the JSON Claude pipes in):
   {"ticket": "PROJ-123", "title": "Retry uploads", "repo": "example-api",
@@ -89,7 +85,6 @@ import hashlib
 import html
 import json
 import re
-import secrets
 import sys
 from pathlib import Path
 
@@ -460,6 +455,32 @@ def render(render_id: str, server: str) -> str:
 """
 
 
+PAGE_TOOLS = ("atlassianUserInfo", "getJiraIssue", "listJiraIssueComments", "transitionJiraIssue", "editJiraIssue",
+              "createJiraIssue", "searchJiraIssuesUsingJql", "executeWrite")
+
+
+def declaration(server: str) -> dict:
+    """The page's whole capability declaration: owner-only db collections and the connector tools it calls."""
+    rules = [{"path": name, "read": "owner", "write": "owner"} for name in ("rows", "drafts", "choices", "meta")]
+    return {"db": {"rules": rules}, "mcp": {"servers": [{"server": server, "tools": list(PAGE_TOOLS)}]}}
+
+
+def page_hash(server: str) -> str:
+    """Names the page's code and declaration; the end of every render id. Raises QueueError if the page's files are missing."""
+    body = render("", server) + json.dumps(declaration(server), sort_keys=True)
+    return hashlib.sha256(body.encode()).hexdigest()[:12]
+
+
+def page_state(db: dict, server: str) -> str:
+    """Whether the live page (its render id in meta/render) was built from this code and declaration."""
+    try:
+        want = page_hash(server)
+    except QueueError:
+        return "unknown"
+    live = str((db["meta"].get("render") or {"data": {}})["data"].get("id") or "")
+    return "current" if live.endswith("-" + want) else "publish and declare"
+
+
 def read_drafts() -> list:
     try:
         drafts = json.load(sys.stdin)
@@ -482,6 +503,7 @@ def main() -> None:
     page = sub.add_parser("render")
     page.add_argument("--out", required=True, type=Path,
                       help="folder for index.html; outside ~/.claude, which publish_files refuses")
+    sub.add_parser("declaration")
     args = parser.parse_args()
 
     config = load_settings() if args.command != "status" else {}
@@ -501,7 +523,9 @@ def run(args: argparse.Namespace, config: dict) -> None:
         if args.command == "check":
             print(f"ok: {len(checked)} draft{'s' if len(checked) != 1 else ''}")
             return
-        ops, report = prepare(read_db(args.db.expanduser()), checked, config)
+        db = read_db(args.db.expanduser())
+        ops, report = prepare(db, checked, config)
+        report["page"] = page_state(db, config["connector"])
         print(json.dumps({"report": report, "db_write_calls": batches(ops)}, indent=2))
     elif args.command == "status":
         report = status(read_db(args.db.expanduser()))
@@ -510,10 +534,13 @@ def run(args: argparse.Namespace, config: dict) -> None:
     elif args.command == "render":
         out = args.out.expanduser() / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
-        render_id = f"{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%S%f}-{secrets.token_hex(4)}"  # sorts by time; see current() in queue_page.js
+        # Sorts by time (see current() in queue_page.js); the hash lets prepare spot a page built from other code.
+        render_id = f"{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%S%f}-{page_hash(config['connector'])}"
         out.write_text(render(render_id, config["connector"]), encoding="utf-8")
         print(out)
         print("render id:", render_id)
+    elif args.command == "declaration":
+        print(json.dumps(declaration(config["connector"]), indent=2))
 
 
 if __name__ == "__main__":
