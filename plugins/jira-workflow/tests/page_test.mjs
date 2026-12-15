@@ -103,7 +103,8 @@ function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP']} = {})
 }
 
 // A fake db: collections of {id: data}, with snapshots to every watcher on each write.
-function fakeDb(initial) {
+// fromCache: every get() answers as if from the local cache.
+function fakeDb(initial, {fromCache = false} = {}) {
   const store = {rows: {}, drafts: {}, choices: {}, meta: {}, ...structuredClone(initial)};
   const watchers = {};
   const emit = name => (watchers[name] || []).forEach(cb => cb({docs: Object.entries(store[name]).map(([id, v]) => ({id, data: () => v}))}));
@@ -115,7 +116,7 @@ function fakeDb(initial) {
       return {
         set: async v => { store[name][id] = structuredClone(v); emit(name); },
         delete: async () => { delete store[name][id]; emit(name); },
-        get: async () => ({exists: id in store[name], data: () => store[name][id], metadata: {fromCache: false}}),
+        get: async () => ({exists: id in store[name], data: () => store[name][id], metadata: {fromCache}}),
       };
     },
   };
@@ -123,11 +124,11 @@ function fakeDb(initial) {
 
 async function settle() { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)); }
 
-async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = null, server = 'Atlassian MCP'}) {
+async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = null, server = 'Atlassian MCP', fromCache = false}) {
   const ids = {};
   for (const id of PAGE_IDS) ids[id] = new El();
   ids['page-data'].textContent = JSON.stringify({render_id: '20261214T120000000000-aa', server});
-  const db = fakeDb({rows, drafts, choices, meta: meta || {config: CONFIG}});
+  const db = fakeDb({rows, drafts, choices, meta: meta || {config: CONFIG}}, {fromCache});
   const clipboard = {text: null};
   globalThis.document = {getElementById: id => ids[id] || null, createElement: tag => new El(tag)};
   globalThis.window = {claude: {use: async name => (name === 'db' ? db : name === 'mcp' ? jira : null)}};
@@ -487,6 +488,112 @@ test('a page without connector access says so', async () => {
   const page = await load({jira: null, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Words.'})}});
   assert.match(page.ids.dbnote.textContent, /Jira is off on this page: this page may not have access to your connectors\./);
   assert.match(page.ids.dbnote.textContent, /check the page's declaration/);
+});
+
+for (const [name, status, category, words] of [
+  ['a backward move is refused', 'Review', null, /Review to In Progress isn't a forward move/],
+  ['a Blocked ticket does not move', 'Blocked', null, /TT-1 is Blocked, which doesn't move/],
+  ['a ticket in a done status does not move', 'Closed', 'done', /TT-1 is Closed, which doesn't move/],
+]) {
+  test(name, async () => {
+    const jira = fakeJira({tickets: {'TT-1': {status, category}}});
+    const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_to: 'In Progress'})}});
+    await click(card(page, 1), 'Approve and apply in Jira');
+    assert.match(card(page, 1).allText, words);
+    assert.equal(btn(card(page, 1), 'Apply now'), null);
+    assert.deepEqual(jira.writes, []);
+  });
+}
+
+test('a status changed after Prepare stops Apply now', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_from: 'To Do', status_to: 'Review'})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  jira.tickets['TT-1'].status = 'In Progress';
+  await click(card(page, 1), 'Apply now');
+  assert.match(card(page, 1).allText, /TT-1 is now In Progress, not To Do/);
+  assert.deepEqual(jira.writes, []);
+  assert.equal(page.db.store.choices[1], undefined);
+});
+
+for (const [name, comment] of [
+  ["a comment that isn't yours isn't taken as posted", {...posted('5', 'Merged into dev: the report shows the EIN.'), author: {accountId: 'acc-other'}}],
+  ['a comment from before the row was queued is not taken as posted', posted('5', 'Merged into dev: the report shows the EIN.', '2026-12-14T09:57:00.000-0500')],
+]) {
+  test(name, async () => {
+    const jira = fakeJira({tickets: {'TT-1': {status: 'In Progress', comments: [comment]}}});
+    const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Merged into dev: the report shows the EIN.', status_to: 'Review'})},
+      choices: {1: {id: 1, action: 'approve', item_updated: 'd1'}}});
+    await click(card(page, 1), 'Mark posted');
+    assert.match(card(page, 1).allText, /was not found on TT-1/);
+    assert.deepEqual(jira.writes, []);
+  });
+}
+
+const split = (extra = {}) => ({project: 'TT', type: 'Task', summary: 'Follow up', description: 'Do the thing.', ...extra});
+const found = key => ({key, fields: {summary: 'Follow up'}});
+
+test('a ticket an earlier try made is used, not made again', async () => {
+  const jira = fakeJira({search: [found('TT-7')]});
+  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split()})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  assert.match(card(page, 1).allText, /Use TT-7, which you already created/);
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(jira.writes, []);
+  assert.equal(page.db.store.choices[1].action, 'done');
+  assert.equal(page.db.store.choices[1].created_key, 'TT-7');
+});
+
+test('a ticket made after Prepare is found at Apply now, not made again', async () => {
+  const search = [];
+  const jira = fakeJira({search});
+  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split()})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  assert.match(card(page, 1).allText, /Create a TT Task, "Follow up"/);
+  search.push(found('TT-8'));
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(jira.writes, []);
+  assert.equal(page.db.store.choices[1].created_key, 'TT-8');
+});
+
+test('Try again uses the saved ticket key and makes no second ticket', async () => {
+  const jira = fakeJira();
+  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split()})},
+    choices: {1: {id: 1, action: 'applying', item_updated: 'd1', created_key: 'TT-7'}}});
+  await click(card(page, 1), 'Try again');
+  assert.match(card(page, 1).allText, /Use TT-7/);
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(jira.writes, []);
+  assert.equal(page.db.store.choices[1].action, 'done');
+  assert.equal(page.db.store.choices[1].created_key, 'TT-7');
+});
+
+test('two of your tickets with the same summary stop the row', async () => {
+  const jira = fakeJira({search: [found('TT-7'), found('TT-8')]});
+  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split()})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  assert.match(card(page, 1).allText, /More than one TT ticket you made has this summary \(TT-7, TT-8\)/);
+  assert.ok(btn(card(page, 1), 'Close as failed'));
+  assert.deepEqual(jira.writes, []);
+});
+
+test('a render published after Prepare stops Apply now', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_to: 'In Progress'})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  page.db.store.meta.render = {id: '20991231T000000000000-ff'};
+  await click(card(page, 1), 'Apply now');
+  assert.match(card(page, 1).allText, /older than the latest version/);
+  assert.deepEqual(jira.writes, []);
+});
+
+test('a cached read never claims the render or acts in Jira', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await load({jira, fromCache: true, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_to: 'In Progress'})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  assert.equal(page.db.store.meta.render, undefined);
+  assert.match(card(page, 1).allText, /older than the latest version/);
+  assert.deepEqual(jira.writes, []);
 });
 
 if (OPS_PATH) {
