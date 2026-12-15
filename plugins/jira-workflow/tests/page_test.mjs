@@ -635,6 +635,14 @@ test('a rejected row Claude has logged offers no Undo', async () => {
   assert.equal(btn(page.ids.log, 'Undo'), null);
 });
 
+test('a comment with an @mention says to pick the person in Jira', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1'), 2: row(2, 'TT-2')},
+    drafts: {1: draft(1, {comment: '@Pat Example, a question on this ticket: which date?'}), 2: draft(2, {comment: 'Mail ops@Example.org about it.'})},
+    choices: {1: {id: 1, action: 'approve', item_updated: 'd1'}, 2: {id: 2, action: 'approve', item_updated: 'd2'}}});
+  assert.match(card(page, 1).allText, /type @ to pick the person from Jira's list/);
+  assert.doesNotMatch(card(page, 2).allText, /pick the person/, 'an address is not a mention');
+});
+
 if (OPS_PATH) {
   test('rows written by jira_queue.py prepare show on the page', async () => {
     const ops = JSON.parse(fs.readFileSync(OPS_PATH, 'utf8')).db_write_calls.flat();

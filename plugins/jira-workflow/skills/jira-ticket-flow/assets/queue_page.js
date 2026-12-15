@@ -442,6 +442,8 @@ function controls(id, s) {
   if (s === 'approve' && has) {
     const d = decided.get(id);
     decidedBox(`Approved${typeof d.comment === 'string' ? ' with your wording' : ''}${d.comment_only ? ', comment only' : ''}. Copy the comment, post it in Jira, then click Mark posted.`);
+    // A pasted @Name is plain text in Jira; only a mention picked from Jira's list notifies anyone.
+    if (/(^|\s)@[A-Z]/.test(commentOf(id))) box.appendChild(el('p', {className: 'hint', textContent: "Before posting, delete each @Name and type @ to pick the person from Jira's list, or they won't be notified."}));
     const copied = copiedAt.has(id);
     row.appendChild(button(copied ? 'Copied' : 'Copy comment', () => copy(id), copied ? 'go copied' : 'go'));
     const key = rows.get(id).ticket;
