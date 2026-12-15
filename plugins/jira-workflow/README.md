@@ -34,7 +34,7 @@ On the first upload, check that it accepts the `argument-hint` key both SKILL.md
 
 ## Updating
 
-Raise `version` in `.claude-plugin/plugin.json`, commit, build the zip as above, and have an Owner upload it over the old one. Each person's settings, queue, and queue page live outside the plugin (`~/.claude/state/jira-ticket-flow/` and the queue page's own database in their claude.ai account), so an update keeps them. A new version that changes the page's code or declaration reaches each person the next time Claude queues for them: `prepare` sees the page was built from other code, and Claude declares and publishes it again. A rollback reaches them the same way.
+Raise `version` in `.claude-plugin/plugin.json`, commit, build the zip as above, and have an Owner upload it over the old one. Each person's settings, queue, and queue page live outside the plugin (`~/.claude/state/jira-ticket-flow/` and the queue page's own database in their claude.ai account), so an update keeps them. A new version that changes the page's code or declaration reaches each person the next time Claude queues for them: `prepare` sees the page was built from other code, and Claude declares and publishes it again. A rollback reaches them the same way. After an update or a rollback, tell people to restart any open Claude Code sessions: a session started on the other version can keep running it, and the two versions then republish the queue page in turn each time they queue, so open page tabs keep asking to be reloaded.
 
 Every uploaded version is kept, and members get the one marked Current: to roll back, mark the previous version Current. A file can't be removed from past versions without deleting the plugin and adding it again, so check the zip listing before every upload.
 
