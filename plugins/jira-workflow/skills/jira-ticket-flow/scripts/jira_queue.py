@@ -10,6 +10,7 @@ to the db: Claude runs the db reads and writes this script prints.
   jira_queue.py check < drafts.json               refuse drafts the page couldn't finish
   jira_queue.py prepare --db FILE < drafts.json   print the db_write ops that queue them
   jira_queue.py status --db FILE                  open rows, rows to log, and the ops after logging
+  jira_queue.py cutoff                            print the time before which logged rows are pruned
   jira_queue.py render --out DIR                  write the page to DIR/index.html, print its render id
   jira_queue.py declaration                       print the page's capability declaration
 
@@ -19,7 +20,8 @@ or broken; status reads only the db.
 The db (one writer per document):
   rows/{n}       Claude. Small index: id, ticket, title, repo, source, moment, plan,
                  created, drafted, draft_version (the drafts/{n} document's db version,
-                 so it can be replaced or pruned without reading it), body_hash, logged.
+                 so it can be replaced or pruned without reading it), body_hash, logged,
+                 and once logged, closed (the decision's "at"), which pruning queries on.
   drafts/{n}     Claude. The body: id, drafted, status_from, status_to, comment,
                  new_ticket, fields, base, flags, others_ticket.
   choices/{n}    The page. The user's decision and the page's progress:
@@ -350,13 +352,33 @@ def age_days(stamp: str) -> float:
     return (dt.datetime.now(dt.timezone.utc) - when).total_seconds() / 86400
 
 
+def utc_stamp(when: dt.datetime) -> str:
+    """A time as the page writes one (toISOString), so stamps compare as strings in a db query."""
+    return when.astimezone(dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def cutoff() -> str:
+    return utc_stamp(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=KEEP_CLOSED_DAYS))
+
+
 def status(db: dict) -> dict:
     """Open rows, finished rows not yet logged in their plan, and the ops to run after logging
-    (mark them logged) and to prune logged rows closed more than KEEP_CLOSED_DAYS ago."""
+    (mark them logged, with when they closed) and to prune logged rows closed more than
+    KEEP_CLOSED_DAYS ago. db holds the unlogged rows, the logged ones past the cutoff, and
+    whichever of their choices were read."""
     report = {"open": [], "to_log": [], "log_ops": [], "prune_ops": []}
     for key, doc in sorted(db["rows"].items(), key=lambda kv: int(kv[0])):
         row = doc["data"]
         found = db["choices"].get(key)
+        if row.get("logged"):
+            # Recorded already: never open again. Pruned once closed long enough; a choice
+            # that wasn't read is left, since deleting it needs its version.
+            if row.get("closed") and age_days(row["closed"]) > KEEP_CLOSED_DAYS:
+                report["prune_ops"].append(write("delete", f"rows/{key}", None, doc["version"]))
+                report["prune_ops"].append(write("delete", f"drafts/{key}", None, int(row.get("draft_version") or 1)))
+                if found:
+                    report["prune_ops"].append(write("delete", f"choices/{key}", None, found["version"]))
+            continue
         decision = found["data"] if found else None
         stale = bool(decision) and decision.get("item_updated") != row.get("drafted")
         action = None if stale or decision is None else decision.get("action")
@@ -366,18 +388,13 @@ def status(db: dict) -> dict:
             line["state"] = "decide again" if stale else {"approve": "approved", "applying": "interrupted"}.get(action, "pending")
             report["open"].append(line)
             continue
-        if not row.get("logged"):
-            line.update(outcome={"done": "posted", "reject": "rejected", "failed": "failed"}[action],
-                        at=decision.get("at"), result=decision.get("result", ""), notes=decision.get("notes", []),
-                        reason=decision.get("reason", ""), comment=decision.get("comment"),
-                        created_key=decision.get("created_key"))
-            report["to_log"].append(line)
-            report["log_ops"].append(write("update", f"rows/{key}", {"logged": True}, doc["version"]))
-            continue
-        if decision.get("at") and age_days(decision["at"]) > KEEP_CLOSED_DAYS:
-            report["prune_ops"].append(write("delete", f"rows/{key}", None, doc["version"]))
-            report["prune_ops"].append(write("delete", f"drafts/{key}", None, int(row.get("draft_version") or 1)))
-            report["prune_ops"].append(write("delete", f"choices/{key}", None, found["version"]))
+        line.update(outcome={"done": "posted", "reject": "rejected", "failed": "failed"}[action],
+                    at=decision.get("at"), result=decision.get("result", ""), notes=decision.get("notes", []),
+                    reason=decision.get("reason", ""), comment=decision.get("comment"),
+                    created_key=decision.get("created_key"))
+        report["to_log"].append(line)
+        closed = decision.get("at") or utc_stamp(dt.datetime.now(dt.timezone.utc))
+        report["log_ops"].append(write("update", f"rows/{key}", {"logged": True, "closed": closed}, doc["version"]))
     return report
 
 
@@ -495,18 +512,20 @@ def main() -> None:
     sub.add_parser("check")
     prep = sub.add_parser("prepare")
     prep.add_argument("--db", required=True, type=Path,
-                      help='JSON {"rows": [...], "choices": [...], "meta": [...]}: the db_query results for '
-                           "the drafts' tickets, their choices, and db_list of meta")
+                      help='JSON {"rows": [...], "choices": [...], "meta": [...]}: the rows not yet logged, '
+                           "their choices, and db_list of meta")
     stat = sub.add_parser("status")
     stat.add_argument("--db", required=True, type=Path,
-                      help='JSON {"rows": [...], "choices": [...]}: db_list of both collections')
+                      help='JSON {"rows": [...], "choices": [...]}: the rows not yet logged, the logged rows '
+                           "closed before the cutoff, and their choices")
+    sub.add_parser("cutoff")
     page = sub.add_parser("render")
     page.add_argument("--out", required=True, type=Path,
                       help="folder for index.html; outside ~/.claude, which publish_files refuses")
     sub.add_parser("declaration")
     args = parser.parse_args()
 
-    config = load_settings() if args.command != "status" else {}
+    config = load_settings() if args.command not in ("status", "cutoff") else {}
     try:
         run(args, config)
     except QueueError as err:
@@ -539,6 +558,8 @@ def run(args: argparse.Namespace, config: dict) -> None:
         out.write_text(render(render_id, config["connector"]), encoding="utf-8")
         print(out)
         print("render id:", render_id)
+    elif args.command == "cutoff":
+        print(cutoff())
     elif args.command == "declaration":
         print(json.dumps(declaration(config["connector"]), indent=2))
 

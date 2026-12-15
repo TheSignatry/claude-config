@@ -181,7 +181,8 @@ class Status(unittest.TestCase):
     def test_open_to_log_and_prune(self):
         rows = [doc(1, {"id": 1, "ticket": "PROJ-1", "drafted": "a", "draft_version": 1, "logged": False}, 2),
                 doc(2, {"id": 2, "ticket": "PROJ-2", "drafted": "b", "draft_version": 1, "logged": False}, 1),
-                doc(3, {"id": 3, "ticket": "PROJ-3", "drafted": "c", "draft_version": 2, "logged": True}, 4),
+                doc(3, {"id": 3, "ticket": "PROJ-3", "drafted": "c", "draft_version": 2, "logged": True,
+                        "closed": "2026-01-01T10:00:00.000Z"}, 4),
                 doc(4, {"id": 4, "ticket": "PROJ-4", "drafted": "d2", "draft_version": 1, "logged": False}, 1)]
         choices = [doc(2, {"action": "done", "item_updated": "b", "at": "2026-12-14T10:00:00Z",
                              "result": "https://x/browse/PROJ-2?focusedCommentId=5", "comment": "Edited."}, 3),
@@ -190,9 +191,24 @@ class Status(unittest.TestCase):
         report = jq.status(empty_db(rows=rows, choices=choices))
         self.assertEqual([(r["id"], r["state"]) for r in report["open"]], [(1, "pending"), (4, "decide again")])
         self.assertEqual([(r["id"], r["outcome"], r["comment"]) for r in report["to_log"]], [(2, "posted", "Edited.")])
-        self.assertEqual(report["log_ops"], [{"op": "update", "path": "rows/2", "data": {"logged": True}, "ifVersion": 1}])
+        self.assertEqual(report["log_ops"], [{"op": "update", "path": "rows/2", "data": {"logged": True, "closed": "2026-12-14T10:00:00Z"}, "ifVersion": 1}])
         self.assertEqual([(o["path"], o["ifVersion"]) for o in report["prune_ops"]],
                          [("rows/3", 4), ("drafts/3", 2), ("choices/3", 2)])
+
+    def test_logged_rows_are_never_open_and_prune_only_when_closed_long_ago(self):
+        logged = {"drafted": "a", "draft_version": 1, "logged": True}
+        rows = [doc(5, {"id": 5, "ticket": "PROJ-5", **logged, "closed": "2026-01-01T10:00:00.000Z"}, 3),
+                doc(6, {"id": 6, "ticket": "PROJ-6", **logged, "closed": jq.utc_stamp(jq.dt.datetime.now(jq.dt.timezone.utc))}, 2),
+                doc(7, {"id": 7, "ticket": "PROJ-7", **logged}, 2)]
+        report = jq.status(empty_db(rows=rows))
+        self.assertEqual((report["open"], report["to_log"], report["log_ops"]), ([], [], []))
+        # Row 5's choice wasn't read, so it is left: deleting it would need its version.
+        self.assertEqual([(o["path"], o["ifVersion"]) for o in report["prune_ops"]], [("rows/5", 3), ("drafts/5", 1)])
+
+    def test_cutoff_is_thirty_days_ago_as_the_page_writes_times(self):
+        stamp = jq.cutoff()
+        self.assertRegex(stamp, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
+        self.assertAlmostEqual(jq.age_days(stamp), jq.KEEP_CLOSED_DAYS, places=3)
 
 
 class CommandLine(unittest.TestCase):
@@ -233,6 +249,9 @@ class CommandLine(unittest.TestCase):
             json.dump({"rows": [], "choices": []}, f)
         self.addCleanup(Path(f.name).unlink)
         self.assertEqual(self.run_script("status", "--db", f.name, with_settings=False).returncode, 0)
+        cutoff = self.run_script("cutoff", with_settings=False)
+        self.assertEqual(cutoff.returncode, 0, cutoff.stderr)
+        self.assertRegex(cutoff.stdout.strip(), r"Z$")
 
     def test_render_has_no_row_data_and_inlines_assets(self):
         with tempfile.TemporaryDirectory() as tmp:
