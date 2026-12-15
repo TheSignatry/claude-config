@@ -336,7 +336,9 @@ def prepare(db: dict, drafts: list[dict], config: dict) -> tuple[list[dict], dic
         report["queued"].append(number)
         number += 1
     if report["queued"]:
-        ops.append(write("set", "meta/next", {"value": number}, nxt["version"] if nxt else None))
+        # First, so it lands in the first db_write call: a run cut short after it leaves a gap in
+        # the numbers, never a number a later run takes again and can't write.
+        ops.insert(0, write("set", "meta/next", {"value": number}, nxt["version"] if nxt else None))
     wanted = page_config(config)
     live = db["meta"].get("config")
     if not live or live["data"].get("hash") != wanted["hash"]:

@@ -103,13 +103,22 @@ class Prepare(unittest.TestCase):
         ops, report = self.ops(db, draft(), draft(moment="plan"))
         self.assertEqual(report["queued"], [115, 116])
         paths = [o["path"] for o in ops]
-        self.assertEqual(paths, ["rows/115", "drafts/115", "rows/116", "drafts/116", "meta/next", "meta/config"])
-        nxt = ops[4]
+        self.assertEqual(paths, ["meta/next", "rows/115", "drafts/115", "rows/116", "drafts/116", "meta/config"])
+        nxt = ops[0]
         self.assertEqual((nxt["data"], nxt["ifVersion"]), ({"value": 117}, 4))
-        self.assertNotIn("ifVersion", ops[0])
-        self.assertEqual(ops[0]["data"]["draft_version"], 1)
-        self.assertNotIn("comment", ops[0]["data"])  # the index stays small
-        self.assertEqual(ops[1]["data"]["comment"], "Work started in repo on branch tt1-x.")
+        self.assertNotIn("ifVersion", ops[1])
+        self.assertEqual(ops[1]["data"]["draft_version"], 1)
+        self.assertNotIn("comment", ops[1]["data"])  # the index stays small
+        self.assertEqual(ops[2]["data"]["comment"], "Work started in repo on branch tt1-x.")
+
+    def test_numbers_are_reserved_in_the_first_call(self):
+        # 30 new rows take two db_write calls; the first must claim their numbers.
+        db = empty_db(meta=[doc("next", {"value": 1}, 2)])
+        ops, report = self.ops(db, *[draft(moment=f"m{i}") for i in range(30)])
+        calls = jq.batches(ops)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][0], {"op": "set", "path": "meta/next", "data": {"value": 31}, "ifVersion": 2})
+        self.assertEqual(report["queued"], list(range(1, 31)))
 
     def test_pending_row_is_replaced_in_place(self):
         row = {"id": 7, "ticket": "PROJ-1", "source": "ticket-flow", "moment": "start", "drafted": "d1",
