@@ -288,7 +288,7 @@ test('a new ticket linked to another row\'s new ticket waits, then uses its key'
   assert.equal(page.db.store.choices[1].created_key, 'TT-500');
   jira.tickets['TT-501'] = {status: 'To Do', links: []};
   await click(card(page, 2), 'Approve and apply in Jira');
-  assert.match(card(page, 2).allText, /Link: the new ticket blocks TT-500/);
+  assert.match(card(page, 2).allText, /Link: the new ticket blocks TT-500 \(Blocks link\)\./);
 });
 
 test('a new ticket whose linked row was rejected can only close', async () => {
@@ -372,8 +372,8 @@ test('a new ticket reads as sentences, not JSON', async () => {
     drafts: {1: draft(1, {new_ticket: t}), 2: draft(2, {new_ticket: {...t, links: []}})}});
   const text = card(page, 1).allText;
   assert.doesNotMatch(text, /[[{]"/, 'no raw JSON');
-  assert.match(text, /This new ticket blocks TT-9/);
-  assert.match(text, /Row 2's new ticket relates to this new ticket/);
+  assert.match(text, /This new ticket blocks TT-9 \(Blocks link\)/);
+  assert.match(text, /Row 2's new ticket relates to this new ticket \(Relates link\)/);
   assert.match(text, /Assign to account …456789/);
   assert.ok(card(page, 1).find(e => e.className === 'chip' && e.textContent === 'NPS'), 'labels as chips');
 });

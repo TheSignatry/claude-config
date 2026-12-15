@@ -309,7 +309,7 @@ function endName(end, self) {
 function newTicketDetails(id, t) {
   const links = (t.links || []).map(l => {
     const words = l.wording || `${l.type} link to`;
-    const line = `${endName(l.inward, id)} ${words} ${endName(l.outward, id)}`;
+    const line = `${endName(l.inward, id)} ${words} ${endName(l.outward, id)}${typeNote(l)}`;
     return el('li', {textContent: line.charAt(0).toUpperCase() + line.slice(1)});
   });
   return dl([
@@ -748,7 +748,12 @@ function resolveEnd(end, self) {
 
 function linkText(link, key) {
   const name = end => end === 'NEW' ? (key || 'the new ticket') : end;
-  return link.wording ? `${name(link.inward)} ${link.wording} ${name(link.outward)}` : `${link.type} link from ${name(link.inward)} to ${name(link.outward)}`;
+  return link.wording ? `${name(link.inward)} ${link.wording} ${name(link.outward)}${typeNote(link)}` : `${link.type} link from ${name(link.inward)} to ${name(link.outward)}`;
+}
+
+// The wording is Claude's; the type is what Jira gets. Both show, so the user approves the real link.
+function typeNote(link) {
+  return link.wording ? ` (${link.type} link)` : '';
 }
 
 // On the new ticket, a link created with the new ticket as the inward end shows the other
