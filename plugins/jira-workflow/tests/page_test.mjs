@@ -155,7 +155,7 @@ const row = (id, ticket, extra = {}) => ({id, ticket, title: 'T', repo: 'r', sou
   plan: '', created: '2026-12-14T10:00:00-05:00', drafted: 'd' + id, draft_version: 1, logged: false, ...extra});
 const draft = (id, extra = {}) => ({id, drafted: 'd' + id, status_from: null, status_to: null, comment: '',
   new_ticket: null, fields: null, base: null, flags: [], others_ticket: false, ...extra});
-const posted = (id, body) => ({id, body, created: '2026-12-14T16:00:00.000-0500', author: {accountId: ME}});
+const posted = (id, body, created = '2026-12-14T16:00:00.000-0500') => ({id, body, created, author: {accountId: ME}});
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -494,7 +494,9 @@ if (OPS_PATH) {
     const ops = JSON.parse(fs.readFileSync(OPS_PATH, 'utf8')).db_write_calls.flat();
     const docs = {rows: {}, drafts: {}, meta: {}};
     for (const op of ops) { const [name, id] = op.path.split('/'); docs[name][id] = op.data; }
-    const jira = fakeJira({tickets: {'PROJ-1': {status: 'To Do', comments: [posted('7', 'Work started in repo on branch proj1-x.')]}}});
+    // prepare stamps the row with the time of the run, so the comment is made just after it.
+    const after = new Date(Date.parse(Object.values(docs.rows)[0].created) + 1000).toISOString();
+    const jira = fakeJira({tickets: {'PROJ-1': {status: 'To Do', comments: [posted('7', 'Work started in repo on branch proj1-x.', after)]}}});
     const page = await load({jira, rows: docs.rows, drafts: docs.drafts, meta: docs.meta});
     const id = Object.keys(docs.rows)[0];
     assert.match(card(page, id).allText, /Work started in repo on branch proj1-x/);
