@@ -71,8 +71,10 @@ const ME = 'acc-me';
 const CONFIG = {site: 's', base: 'https://x/browse/',
   projects: {TT: {flow: ['To Do', 'In Progress', 'Review', 'Done']}}, hash: 'h'};
 
-function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP']} = {}) {
+// New tickets get keys TT-500, TT-501, and on. linksShow: false makes a new link never appear.
+function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP'], linksShow = true} = {}) {
   const writes = [];
+  let nextKey = 500;
   const reads = {
     atlassianUserInfo: () => ({accountId: ME}),
     getJiraIssue: ({issueIdOrKey}) => {
@@ -91,11 +93,17 @@ function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP']} = {})
     callTool: async (server, tool, input) => {
       if (reads[tool]) return {payload: reads[tool](input)};
       writes.push({tool, input});
-      if (tool === 'createJiraIssue') { tickets['TT-500'] = {status: 'To Do', links: []}; return {payload: {key: 'TT-500'}}; }
-      if (tool === 'executeWrite' && input.name === 'createJiraIssueLink') {
+      if (tool === 'createJiraIssue') {
+        const key = `TT-${nextKey++}`;
+        tickets[key] = {status: 'To Do', links: []};
+        return {payload: {key}};
+      }
+      if (tool === 'executeWrite' && input.name === 'createJiraIssueLink' && linksShow) {
+        // Jira lists a link on both tickets, each naming the other end.
         const {inwardIssue, outwardIssue, linkType} = input.inputs;
-        const onNew = inwardIssue === 'TT-500' ? {type: {name: linkType}, outwardIssue: {key: outwardIssue}} : {type: {name: linkType}, inwardIssue: {key: inwardIssue}};
-        tickets['TT-500'].links.push(onNew);
+        const linksOf = key => ((tickets[key] ||= {status: 'To Do'}).links ||= []);
+        linksOf(inwardIssue).push({type: {name: linkType}, outwardIssue: {key: outwardIssue}});
+        linksOf(outwardIssue).push({type: {name: linkType}, inwardIssue: {key: inwardIssue}});
       }
       return {payload: {}};
     },
@@ -286,9 +294,12 @@ test('a new ticket linked to another row\'s new ticket waits, then uses its key'
   await click(card(page, 1), 'Approve and apply in Jira');
   await click(card(page, 1), 'Apply now');
   assert.equal(page.db.store.choices[1].created_key, 'TT-500');
-  jira.tickets['TT-501'] = {status: 'To Do', links: []};
   await click(card(page, 2), 'Approve and apply in Jira');
   assert.match(card(page, 2).allText, /Link: the new ticket blocks TT-500 \(Blocks link\)\./);
+  await click(card(page, 2), 'Apply now');
+  assert.deepEqual(linkWrites(jira), [{linkType: 'Blocks', inwardIssue: 'TT-501', outwardIssue: 'TT-500'}]);
+  assert.equal(page.db.store.choices[2].action, 'done');
+  assert.equal(page.db.store.choices[2].created_key, 'TT-501');
 });
 
 test('a new ticket whose linked row was rejected can only close', async () => {
@@ -529,6 +540,48 @@ for (const [name, comment] of [
     assert.deepEqual(jira.writes, []);
   });
 }
+
+const linkWrites = jira => jira.writes.filter(w => w.tool === 'executeWrite').map(w => {
+  assert.equal(w.input.name, 'createJiraIssueLink');
+  return w.input.inputs;
+});
+
+test('a split row makes each link through executeWrite, pointing the way it was drafted', async () => {
+  const jira = fakeJira({tickets: {'TT-8': {status: 'To Do'}, 'TT-9': {status: 'To Do'}}});
+  const links = [{type: 'Blocks', inward: 'NEW', outward: 'TT-9', wording: 'blocks'},
+    {type: 'Relates', inward: 'TT-8', outward: 'NEW', wording: 'relates to'}];
+  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split({links})})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(linkWrites(jira), [{linkType: 'Blocks', inwardIssue: 'TT-500', outwardIssue: 'TT-9'},
+    {linkType: 'Relates', inwardIssue: 'TT-8', outwardIssue: 'TT-500'}]);
+  const choice = page.db.store.choices[1];
+  assert.equal(choice.action, 'done');
+  assert.equal(choice.notes.filter(n => n.startsWith('linked: ')).length, 2);
+});
+
+test('a link already in Jira is not made again', async () => {
+  const jira = fakeJira({search: [found('TT-7')],
+    tickets: {'TT-7': {status: 'To Do', links: [{type: {name: 'Blocks'}, outwardIssue: {key: 'TT-9'}}]}}});
+  const links = [{type: 'Blocks', inward: 'NEW', outward: 'TT-9', wording: 'blocks'}];
+  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split({links})})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(jira.writes, []);
+  assert.equal(page.db.store.choices[1].action, 'done');
+  assert.ok(page.db.store.choices[1].notes.some(n => n.startsWith('already linked: ')));
+});
+
+test('a link that does not show after the write stops the row', async () => {
+  const jira = fakeJira({tickets: {'TT-9': {status: 'To Do'}}, linksShow: false});
+  const links = [{type: 'Blocks', inward: 'NEW', outward: 'TT-9', wording: 'blocks'}];
+  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split({links})})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  await click(card(page, 1), 'Apply now');
+  assert.match(card(page, 1).allText, /did not show on TT-500 as drafted/);
+  assert.notEqual(page.db.store.choices[1].action, 'done');
+  assert.equal(page.db.store.choices[1].created_key, 'TT-500', 'the made ticket is kept for Try again');
+});
 
 const split = (extra = {}) => ({project: 'TT', type: 'Task', summary: 'Follow up', description: 'Do the thing.', ...extra});
 const found = key => ({key, fields: {summary: 'Follow up'}});

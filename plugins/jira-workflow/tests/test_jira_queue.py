@@ -214,13 +214,15 @@ class Status(unittest.TestCase):
 class CommandLine(unittest.TestCase):
     """The script against a throwaway home folder holding the test settings."""
 
-    def run_script(self, *args, stdin="", with_settings=True):
+    def run_script(self, *args, stdin="", with_settings=True, settings_changes=None):
         home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, home)
         if with_settings:
             target = Path(home) / ".claude" / "state" / "jira-ticket-flow" / "settings.json"
             target.parent.mkdir(parents=True)
-            shutil.copy(FIXTURE, target)
+            data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+            data.update(settings_changes or {})
+            target.write_text(json.dumps(data), encoding="utf-8")
         return subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True,
                               env={"HOME": home, "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
 
@@ -263,6 +265,41 @@ class CommandLine(unittest.TestCase):
         self.assertIn(".only{", page)
         data = page.split('<script type="application/json" id="page-data">', 1)[1].split("</script>", 1)[0]
         self.assertEqual(set(json.loads(data)), {"render_id", "server"})
+
+    def test_render_and_declaration_use_the_configured_connector(self):
+        work = {"connector": "Jira (Work)"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self.run_script("render", "--out", tmp, settings_changes=work)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            page = (Path(tmp) / "index.html").read_text()
+        data = page.split('<script type="application/json" id="page-data">', 1)[1].split("</script>", 1)[0]
+        self.assertEqual(json.loads(data)["server"], "Jira (Work)")
+        out = self.run_script("declaration", settings_changes=work)
+        self.assertEqual(json.loads(out.stdout)["mcp"]["servers"][0]["server"], "Jira (Work)")
+
+    def test_prepare_reads_the_db_as_the_tools_print_it(self):
+        pending = {"ticket": "PROJ-2", "source": "ticket-flow", "moment": "start", "drafted": "d2",
+                   "draft_version": 2, "body_hash": "old", "logged": False}
+        reads = {"rows": [{"id": "1", "data": {"id": 1, "ticket": "PROJ-1", "source": "ticket-flow", "moment": "start",
+                                               "drafted": "d1", "draft_version": 1, "logged": False}, "version": 3},
+                          {"id": 2, "data": {"id": 2, **pending}, "version": 5},
+                          {"id": "9"}, {"id": "10", "data": "not a document"}, "junk"],
+                 "choices": [{"id": 1, "data": {"action": "approve", "item_updated": "d1"}, "version": 2}],
+                 "meta": [{"id": "next", "data": {"value": 7}, "version": 4}]}
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(reads, f)
+        self.addCleanup(Path(f.name).unlink)
+        drafts = [draft(ticket="PROJ-1"), draft(ticket="PROJ-2"), draft(ticket="PROJ-3")]
+        out = self.run_script("prepare", "--db", f.name, stdin=json.dumps(drafts))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        result = json.loads(out.stdout)
+        report = result["report"]
+        self.assertEqual((report["kept_decided"], report["replaced"], report["queued"]), ([1], [2], [7]))
+        ops = {o["path"]: o for call in result["db_write_calls"] for o in call}
+        self.assertEqual((ops["meta/next"]["data"], ops["meta/next"]["ifVersion"]), ({"value": 8}, 4))
+        self.assertEqual((ops["rows/2"]["ifVersion"], ops["drafts/2"]["ifVersion"]), (5, 2))
+        self.assertNotIn("ifVersion", ops["rows/7"])
+        self.assertFalse({"rows/1", "drafts/1", "rows/9", "rows/10"} & set(ops))
 
     def test_render_has_every_id_the_page_script_uses(self):
         page = jq.render("r1", "Atlassian MCP")
@@ -416,11 +453,6 @@ class Settings(unittest.TestCase):
         for value in ("", "  ", "none", "Plan Notes", 3):
             with self.subTest(value=value):
                 self.assertRefused(dict(self.raw(), notes_dir=value), "'notes_dir'")
-
-    def test_page_uses_the_configured_connector(self):
-        config = dict(CONFIG, connector="Jira (Work)")
-        data = jq.render("r1", "Jira (Work)").split('id="page-data">', 1)[1].split("</script>", 1)[0]
-        self.assertEqual(json.loads(data)["server"], "Jira (Work)")
 
 
 if __name__ == "__main__":
