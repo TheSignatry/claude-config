@@ -630,6 +630,17 @@ test('two of your tickets with the same summary stop the row', async () => {
   assert.deepEqual(jira.writes, []);
 });
 
+test('a new ticket is created as drafted, and nothing else is written', async () => {
+  const jira = fakeJira();
+  const ticket = split({labels: ['api'], assignee: {accountId: 'acc-123'}, parent: 'TT-1'});
+  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: ticket})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(jira.writes, [{tool: 'createJiraIssue', input: {cloudId: 's', projectKey: 'TT', issueType: 'Task',
+    summary: 'Follow up', description: 'Do the thing.', labels: ['api'], assignee: {id: 'acc-123'}, parent: 'TT-1'}}]);
+  assert.equal(page.db.store.choices[1].created_key, 'TT-500');
+});
+
 test('a render published after Prepare stops Apply now', async () => {
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
   const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_to: 'In Progress'})}});
@@ -638,7 +649,16 @@ test('a render published after Prepare stops Apply now', async () => {
   await click(card(page, 1), 'Apply now');
   assert.match(card(page, 1).allText, /older than the latest version/);
   assert.deepEqual(jira.writes, []);
+  assert.equal(page.db.store.meta.render.id, '20991231T000000000000-ff', 'a newer render keeps the slot');
 });
+
+for (const [name, live] of [['no render yet', null], ['an older render', '20261211T180000000000-bbbb2222'],
+  ['a render id with no time in it', 'f3a9c0d1e2b4a5c6']]) {
+  test(`the page claims the render slot over ${name}`, async () => {
+    const page = await load({meta: {config: CONFIG, ...(live ? {render: {id: live}} : {})}});
+    assert.equal(page.db.store.meta.render.id, '20261214T120000000000-aa');
+  });
+}
 
 test('a cached read never claims the render or acts in Jira', async () => {
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});

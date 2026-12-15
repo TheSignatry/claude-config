@@ -339,6 +339,16 @@ class CommandLine(unittest.TestCase):
         self.assertNotIn("ifVersion", ops["rows/7"])
         self.assertFalse({"rows/1", "drafts/1", "rows/9", "rows/10"} & set(ops))
 
+    def test_the_declaration_names_every_tool_the_page_calls(self):
+        script = (SCRIPT.parent.parent / "assets" / "queue_page.js").read_text()
+        # Every connector call goes through call(), and each names its tool in quotes.
+        self.assertEqual(script.count("callTool("), 1)
+        self.assertEqual(re.findall(r"\bcall\((?!')", script), ["call("])  # the definition only
+        self.assertEqual(set(re.findall(r"\bcall\('(\w+)'", script)), set(jq.PAGE_TOOLS))
+        # executeWrite only makes links (D2 b).
+        self.assertEqual(script.count("call('executeWrite'"), 1)
+        self.assertEqual(re.findall(r"\bcall\('executeWrite', \{name: '(\w+)'", script), ["createJiraIssueLink"])
+
     def test_render_has_every_id_the_page_script_uses(self):
         page = jq.render("r1", "Atlassian MCP")
         script = (SCRIPT.parent.parent / "assets" / "queue_page.js").read_text()
