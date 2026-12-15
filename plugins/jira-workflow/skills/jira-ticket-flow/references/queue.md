@@ -32,7 +32,7 @@ Run this when the user asks what is waiting or what finished, before drafting on
 
 ## The page itself
 
-The page reads its rows live, so it is published again only when `prepare` reports its `page` as `publish and declare` (a plugin update or rollback changed its code or declaration, or the connector's name in the settings changed), or when the artifact is gone. In that order: declare, publish, then save the render id, so a tab that opens on the new page already has the tools it calls.
+The page reads its rows live, so it is published again only when setup changes the connector's name, when `prepare` reports its `page` as `publish and declare` (a plugin update or rollback changed its code or declaration, or the connector's name changed), or when the artifact is gone. In that order: declare, publish, then save the render id, so a tab that opens on the new page already has the tools it calls.
 
 1. `jira_queue.py render --out {scratchpad}/jira-queue` prints the page's path and its render id.
 2. `jira_queue.py declaration` prints the page's whole declaration. `read_declaration` on the saved slug, then `declare_capabilities` with it.
