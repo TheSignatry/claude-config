@@ -613,6 +613,15 @@ test('Apply now refuses a draft that changed after the check', async () => {
   assert.equal(page.db.store.choices[1], undefined);
 });
 
+test('approve all keeps a ticked Comment only', async () => {
+  const page = await load({jira: fakeJira(), rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: 'Some words for the team.', status_to: 'In Progress'})}});
+  const tick = card(page, 1).find(e => e.tagName === 'INPUT');
+  tick.checked = true; tick.fire('change'); await settle();
+  page.ids['approve-all'].fire('click'); await settle();
+  assert.equal(page.db.store.choices[1].action, 'approve');
+  assert.equal(page.db.store.choices[1].comment_only, true);
+});
+
 if (OPS_PATH) {
   test('rows written by jira_queue.py prepare show on the page', async () => {
     const ops = JSON.parse(fs.readFileSync(OPS_PATH, 'utf8')).db_write_calls.flat();

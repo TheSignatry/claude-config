@@ -985,7 +985,7 @@ $('go-flagged').addEventListener('click', () => {
 
 allBtn.addEventListener('click', async () => {
   allBtn.disabled = true;
-  for (const id of approvable([...rows.keys()])) await save(id, 'approve');
+  for (const id of approvable([...rows.keys()])) await save(id, 'approve', onlyBox.get(id) ? {comment_only: true} : {});
   allBtn.disabled = false;
 });
 
