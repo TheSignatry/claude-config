@@ -124,6 +124,12 @@ function state(id) {
   return d.action;
 }
 
+// A closed row Claude has already recorded in its plan note stays closed: reopening it would
+// leave the note wrong, since a logged row is never reported again. Ask Claude to redraft it.
+function canUndo(id) {
+  return !(rows.get(id) || {}).logged;
+}
+
 function hasOther(id) {
   const d = drafts.get(id) || {};
   return !!(d.status_to || (d.fields && Object.keys(d.fields).length));
@@ -205,7 +211,7 @@ function paintNotice() {
   if (s === 'done' && typeof d.result === 'string' && d.result.startsWith('https://')) {
     parts.push(el('a', {href: d.result, textContent: d.result.includes('focusedCommentId') ? 'See the comment' : 'See the ticket'}));
   }
-  if (s !== 'done') parts.push(button('Undo', () => undo(id)));
+  if (s !== 'done' && canUndo(id)) parts.push(button('Undo', () => undo(id)));
   parts.push(button('Dismiss', () => { notice = null; paintAll(); }, 'quiet'));
   box.replaceChildren(...parts);
   box.hidden = false;
@@ -259,7 +265,7 @@ function logRow(id) {
     result.appendChild(el('a', {href: d.result, textContent: d.result.includes('focusedCommentId') ? 'posted comment' : 'ticket'}));
   }
   if (s === 'failed' && typeof d.reason === 'string') result.appendChild(el('span', {textContent: d.reason + ' '}));
-  if (s === 'reject' || s === 'failed') result.appendChild(button('Undo', () => undo(id)));
+  if ((s === 'reject' || s === 'failed') && canUndo(id)) result.appendChild(button('Undo', () => undo(id)));
   const tr = el('tr');
   if (notice && notice.id === id) enter(tr, notice.at, 2000);
   tr.replaceChildren(

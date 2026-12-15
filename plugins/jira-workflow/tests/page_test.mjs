@@ -622,6 +622,19 @@ test('approve all keeps a ticked Comment only', async () => {
   assert.equal(page.db.store.choices[1].comment_only, true);
 });
 
+test('a rejected row Claude has logged offers no Undo', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1', {logged: true}), 2: row(2, 'TT-2')},
+    drafts: {1: draft(1, {comment: 'a b c'}), 2: draft(2, {comment: 'a b c'})},
+    choices: {1: {id: 1, action: 'reject', item_updated: 'd1', at: 'x'}}});
+  assert.equal(btn(page.ids.log, 'Undo'), null, 'logged row');
+  await click(card(page, 2), 'Reject');
+  assert.ok(btn(page.ids['done-note'], 'Undo'), 'a row not yet logged keeps Undo');
+  page.db.store.rows[2] = row(2, 'TT-2', {logged: true});
+  page.db.emit('rows'); await settle();
+  assert.equal(btn(page.ids['done-note'], 'Undo'), null, 'not in the notice once logged');
+  assert.equal(btn(page.ids.log, 'Undo'), null);
+});
+
 if (OPS_PATH) {
   test('rows written by jira_queue.py prepare show on the page', async () => {
     const ops = JSON.parse(fs.readFileSync(OPS_PATH, 'utf8')).db_write_calls.flat();
