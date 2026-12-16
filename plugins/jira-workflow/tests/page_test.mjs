@@ -166,6 +166,20 @@ const draft = (id, extra = {}) => ({id, drafted: 'd' + id, status_from: null, st
   new_ticket: null, fields: null, base: null, flags: [], others_ticket: false, ...extra});
 const posted = (id, body, created = '2026-12-14T16:00:00.000-0500') => ({id, body, created, author: {accountId: ME}});
 
+// A page with one new-ticket row (row 1, NEW-1), and the two clicks that apply row 1.
+const split = (extra = {}) => ({project: 'TT', type: 'Task', summary: 'Follow up', description: 'Do the thing.', ...extra});
+const found = key => ({key, fields: {summary: 'Follow up'}});
+const newTicketPage = (jira, ticket = split(), extra = {}) =>
+  load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: ticket})}, ...extra});
+async function approveAndApply(page) {
+  await click(card(page, 1), 'Approve and apply in Jira');
+  await click(card(page, 1), 'Apply now');
+}
+const linkWrites = jira => jira.writes.filter(w => w.tool === 'executeWrite').map(w => {
+  assert.equal(w.input.name, 'createJiraIssueLink');
+  return w.input.inputs;
+});
+
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
@@ -275,8 +289,7 @@ test('field changed in Jira since the draft: close as failed', async () => {
 test('field edit applies when the base still holds', async () => {
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', summary: 'Old name', labels: ['A']}}});
   const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {fields: {summary: 'New name', labels: ['NPS']}, base: {summary: 'Old name'}})}});
-  await click(card(page, 1), 'Approve and apply in Jira');
-  await click(card(page, 1), 'Apply now');
+  await approveAndApply(page);
   const edit = jira.writes.find(w => w.tool === 'editJiraIssue');
   assert.deepEqual(edit.input.fields, [{id: 'summary', value: 'New name'}, {id: 'labels', value: ['A', 'NPS']}]);
   assert.equal(page.db.store.choices[1].action, 'done');
@@ -291,8 +304,7 @@ test('a new ticket linked to another row\'s new ticket waits, then uses its key'
   await click(card(page, 2), 'Approve and apply in Jira');
   assert.match(card(page, 2).allText, /waits for row 1/);
   assert.equal(btn(card(page, 2), 'Close as failed'), null, 'waiting is not failing');
-  await click(card(page, 1), 'Approve and apply in Jira');
-  await click(card(page, 1), 'Apply now');
+  await approveAndApply(page);
   assert.equal(page.db.store.choices[1].created_key, 'TT-500');
   await click(card(page, 2), 'Approve and apply in Jira');
   assert.match(card(page, 2).allText, /Link: the new ticket blocks TT-500 \(Blocks link\)\./);
@@ -542,18 +554,12 @@ for (const [name, comment] of [
   });
 }
 
-const linkWrites = jira => jira.writes.filter(w => w.tool === 'executeWrite').map(w => {
-  assert.equal(w.input.name, 'createJiraIssueLink');
-  return w.input.inputs;
-});
-
 test('a split row makes each link through executeWrite, pointing the way it was drafted', async () => {
   const jira = fakeJira({tickets: {'TT-8': {status: 'To Do'}, 'TT-9': {status: 'To Do'}}});
   const links = [{type: 'Blocks', inward: 'NEW', outward: 'TT-9', wording: 'blocks'},
     {type: 'Relates', inward: 'TT-8', outward: 'NEW', wording: 'relates to'}];
-  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split({links})})}});
-  await click(card(page, 1), 'Approve and apply in Jira');
-  await click(card(page, 1), 'Apply now');
+  const page = await newTicketPage(jira, split({links}));
+  await approveAndApply(page);
   assert.deepEqual(linkWrites(jira), [{linkType: 'Blocks', inwardIssue: 'TT-500', outwardIssue: 'TT-9'},
     {linkType: 'Relates', inwardIssue: 'TT-8', outwardIssue: 'TT-500'}]);
   const choice = page.db.store.choices[1];
@@ -565,9 +571,8 @@ test('a link already in Jira is not made again', async () => {
   const jira = fakeJira({search: [found('TT-7')],
     tickets: {'TT-7': {status: 'To Do', links: [{type: {name: 'Blocks'}, outwardIssue: {key: 'TT-9'}}]}}});
   const links = [{type: 'Blocks', inward: 'NEW', outward: 'TT-9', wording: 'blocks'}];
-  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split({links})})}});
-  await click(card(page, 1), 'Approve and apply in Jira');
-  await click(card(page, 1), 'Apply now');
+  const page = await newTicketPage(jira, split({links}));
+  await approveAndApply(page);
   assert.deepEqual(jira.writes, []);
   assert.equal(page.db.store.choices[1].action, 'done');
   assert.ok(page.db.store.choices[1].notes.some(n => n.startsWith('already linked: ')));
@@ -576,20 +581,16 @@ test('a link already in Jira is not made again', async () => {
 test('a link that does not show after the write stops the row', async () => {
   const jira = fakeJira({tickets: {'TT-9': {status: 'To Do'}}, linksShow: false});
   const links = [{type: 'Blocks', inward: 'NEW', outward: 'TT-9', wording: 'blocks'}];
-  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split({links})})}});
-  await click(card(page, 1), 'Approve and apply in Jira');
-  await click(card(page, 1), 'Apply now');
+  const page = await newTicketPage(jira, split({links}));
+  await approveAndApply(page);
   assert.match(card(page, 1).allText, /did not show on TT-500 as drafted/);
   assert.notEqual(page.db.store.choices[1].action, 'done');
   assert.equal(page.db.store.choices[1].created_key, 'TT-500', 'the made ticket is kept for Try again');
 });
 
-const split = (extra = {}) => ({project: 'TT', type: 'Task', summary: 'Follow up', description: 'Do the thing.', ...extra});
-const found = key => ({key, fields: {summary: 'Follow up'}});
-
 test('a ticket an earlier try made is used, not made again', async () => {
   const jira = fakeJira({search: [found('TT-7')]});
-  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split()})}});
+  const page = await newTicketPage(jira);
   await click(card(page, 1), 'Approve and apply in Jira');
   assert.match(card(page, 1).allText, /Use TT-7, which you already created/);
   await click(card(page, 1), 'Apply now');
@@ -601,7 +602,7 @@ test('a ticket an earlier try made is used, not made again', async () => {
 test('a ticket made after Prepare is found at Apply now, not made again', async () => {
   const search = [];
   const jira = fakeJira({search});
-  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split()})}});
+  const page = await newTicketPage(jira);
   await click(card(page, 1), 'Approve and apply in Jira');
   assert.match(card(page, 1).allText, /Create a TT Task, "Follow up"/);
   search.push(found('TT-8'));
@@ -612,8 +613,8 @@ test('a ticket made after Prepare is found at Apply now, not made again', async 
 
 test('Try again uses the saved ticket key and makes no second ticket', async () => {
   const jira = fakeJira();
-  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split()})},
-    choices: {1: {id: 1, action: 'applying', item_updated: 'd1', created_key: 'TT-7'}}});
+  const applying = {id: 1, action: 'applying', item_updated: 'd1', created_key: 'TT-7'};
+  const page = await newTicketPage(jira, split(), {choices: {1: applying}});
   await click(card(page, 1), 'Try again');
   assert.match(card(page, 1).allText, /Use TT-7/);
   await click(card(page, 1), 'Apply now');
@@ -624,7 +625,7 @@ test('Try again uses the saved ticket key and makes no second ticket', async () 
 
 test('two of your tickets with the same summary stop the row', async () => {
   const jira = fakeJira({search: [found('TT-7'), found('TT-8')]});
-  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: split()})}});
+  const page = await newTicketPage(jira);
   await click(card(page, 1), 'Approve and apply in Jira');
   assert.match(card(page, 1).allText, /More than one TT ticket you made has this summary \(TT-7, TT-8\)/);
   assert.ok(btn(card(page, 1), 'Close as failed'));
@@ -634,9 +635,8 @@ test('two of your tickets with the same summary stop the row', async () => {
 test('a new ticket is created as drafted, and nothing else is written', async () => {
   const jira = fakeJira();
   const ticket = split({labels: ['api'], assignee: {accountId: 'acc-123'}, parent: 'TT-1'});
-  const page = await load({jira, rows: {1: row(1, 'NEW-1')}, drafts: {1: draft(1, {new_ticket: ticket})}});
-  await click(card(page, 1), 'Approve and apply in Jira');
-  await click(card(page, 1), 'Apply now');
+  const page = await newTicketPage(jira, ticket);
+  await approveAndApply(page);
   assert.deepEqual(jira.writes, [{tool: 'createJiraIssue', input: {cloudId: 's', projectKey: 'TT', issueType: 'Task',
     summary: 'Follow up', description: 'Do the thing.', labels: ['api'], assignee: {id: 'acc-123'}, parent: 'TT-1'}}]);
   assert.equal(page.db.store.choices[1].created_key, 'TT-500');

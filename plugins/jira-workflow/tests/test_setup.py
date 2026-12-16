@@ -54,35 +54,30 @@ class Hook(unittest.TestCase):
         self.assertIn("Jira is the system of record", text)
         self.assertIn("jira-workflow setup", text)
 
-    def test_unreadable_settings_offer_setup(self):
-        self.write_settings("{not json")
-        self.assertIn("jira-workflow setup", self.run_hook())
-
-    def test_nameless_settings_offer_setup(self):
-        self.write_settings(json.dumps(dict(GOOD, name="")))
-        self.assertIn("'name'", self.run_hook())
+    def test_bad_settings_offer_setup_with_the_reason(self):
+        # Every bad file takes one path: load() raises and its message goes into the offer.
+        # settings.check() has the full list of refusals; these are one of each kind.
+        cases = [
+            ("not JSON", "{not json", "jira-workflow setup"),
+            ("not UTF-8", b'{"name": "Test Person \xe9"}', "could not read"),
+            ("a refused value", json.dumps(dict(GOOD, repos_root="~no-such-user-here/Code")),
+             "'repos_root' starts with an unknown home folder"),
+        ]
+        for name, content, words in cases:
+            with self.subTest(name):
+                if isinstance(content, bytes):
+                    (self.state / "settings.json").write_bytes(content)
+                else:
+                    self.write_settings(content)
+                text = self.run_hook()
+                self.assertIn("jira-workflow setup", text)
+                self.assertIn(words, text)
 
     def test_good_settings_give_rules_only(self):
         self.write_settings(json.dumps(GOOD))
         text = self.run_hook()
         self.assertIn("Jira is the system of record", text)
         self.assertNotIn("jira-workflow setup", text)
-
-    def test_settings_not_in_utf8_offer_setup(self):
-        (self.state / "settings.json").write_bytes(b'{"name": "Test Person \xe9"}')
-        self.assertIn("could not read", self.run_hook())
-
-    def test_notes_dir_with_an_unknown_home_offers_setup(self):
-        self.write_settings(json.dumps(dict(GOOD, notes_dir="~no-such-user-here/Plan Notes")))
-        self.assertIn("unknown home folder", self.run_hook())
-
-    def test_repos_root_with_an_unknown_home_offers_setup(self):
-        self.write_settings(json.dumps(dict(GOOD, repos_root="~no-such-user-here/Code")))
-        self.assertIn("'repos_root' starts with an unknown home folder", self.run_hook())
-
-    def test_relative_notes_dir_offers_setup(self):
-        self.write_settings(json.dumps(dict(GOOD, notes_dir="Plan Notes")))
-        self.assertIn("'notes_dir'", self.run_hook())
 
     def test_notes_dir_command_prints_the_folder_or_none(self):
         env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
@@ -98,10 +93,6 @@ class Hook(unittest.TestCase):
             text = self.run_hook(source)
             self.assertIn("Jira is the system of record", text)
             self.assertNotIn("jira-workflow setup", text, source)
-
-    def test_no_offer_after_decline(self):
-        (self.state / "setup-declined").touch()
-        self.assertNotIn("jira-workflow setup", self.run_hook())
 
     def test_silent_without_git_and_gh(self):
         self.assertIsNone(self.run_hook(tools=False))

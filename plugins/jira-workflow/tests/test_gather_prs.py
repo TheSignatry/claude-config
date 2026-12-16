@@ -58,24 +58,31 @@ def pr(**over):
     return base
 
 
+MERGED = {"state": "MERGED", "mergedAt": "2026-12-03T00:00:00Z", "closedAt": "2026-12-03T00:00:00Z"}
+
+
+def main_exit(test, **fakes):
+    """main()'s exit message, with the named module functions replaced by fakes."""
+    with mock.patch.object(g, "load_settings", return_value=CONFIG), mock.patch.object(sys, "argv", ["gather_prs.py"]), \
+            mock.patch.multiple(g, **fakes):
+        with test.assertRaises(SystemExit) as caught:
+            g.main()
+    return str(caught.exception)
+
+
 class EventsInWindow(unittest.TestCase):
-    SINCE = "2026-12-01"
-
-    def test_opened_on_the_first_day_counts(self):
-        self.assertEqual(g.events_in_window(pr(), self.SINCE), [{"event": "opened", "at": "2026-12-01T00:00:00Z"}])
-
-    def test_opened_the_day_before_does_not(self):
-        self.assertEqual(g.events_in_window(pr(createdAt="2026-11-30T23:59:59Z"), self.SINCE), [])
-
-    def test_merged_inside_the_window(self):
-        events = g.events_in_window(pr(createdAt="2026-11-20T00:00:00Z", state="MERGED",
-                                       mergedAt="2026-12-02T00:00:00Z", closedAt="2026-12-02T00:00:00Z"), self.SINCE)
-        self.assertEqual(events, [{"event": "merged", "at": "2026-12-02T00:00:00Z"}])
-
-    def test_closed_without_merging(self):
-        events = g.events_in_window(pr(createdAt="2026-11-20T00:00:00Z", state="CLOSED",
-                                       closedAt="2026-12-03T00:00:00Z"), self.SINCE)
-        self.assertEqual(events, [{"event": "closed", "at": "2026-12-03T00:00:00Z"}])
+    def test_events_since_the_first_day(self):
+        earlier = "2026-11-20T00:00:00Z"
+        cases = [
+            ("opened on the first day", pr(), [{"event": "opened", "at": "2026-12-01T00:00:00Z"}]),
+            ("opened the day before", pr(createdAt="2026-11-30T23:59:59Z"), []),
+            ("merged inside", pr(createdAt=earlier, **MERGED), [{"event": "merged", "at": "2026-12-03T00:00:00Z"}]),
+            ("closed without merging", pr(createdAt=earlier, state="CLOSED", closedAt="2026-12-03T00:00:00Z"),
+             [{"event": "closed", "at": "2026-12-03T00:00:00Z"}]),
+        ]
+        for name, listing, events in cases:
+            with self.subTest(name):
+                self.assertEqual(g.events_in_window(listing, "2026-12-01"), events)
 
 
 class FirstParagraph(unittest.TestCase):
@@ -112,8 +119,8 @@ class Main(unittest.TestCase):
         return json.loads(out.getvalue())
 
     def test_release_pr_collects_the_keys_its_commits_name(self):
-        release = pr(number=30, title="Release", baseRefName="main", headRefName="dev", state="MERGED",
-                     createdAt="2026-12-02T00:00:00Z", mergedAt="2026-12-03T00:00:00Z", closedAt="2026-12-03T00:00:00Z")
+        release = pr(number=30, title="Release", baseRefName="main", headRefName="dev",
+                     createdAt="2026-12-02T00:00:00Z", **MERGED)
         result = self.run_main({"all": [release]}, commits=["Merge pull request 20 from example-org/proj12-fix",
                                                            "PROJ-14: tidy"])
         row = result["pull_requests"][0]
@@ -121,14 +128,12 @@ class Main(unittest.TestCase):
         self.assertEqual(row["release_keys"], ["PROJ-12", "PROJ-14"])
 
     def test_a_merge_into_dev_is_not_a_release(self):
-        merged = pr(state="MERGED", mergedAt="2026-12-03T00:00:00Z", closedAt="2026-12-03T00:00:00Z")
-        row = self.run_main({"all": [merged]})["pull_requests"][0]
+        row = self.run_main({"all": [pr(**MERGED)]})["pull_requests"][0]
         self.assertFalse(row["is_release_pr"])
         self.assertEqual(row["linked_keys"], ["PROJ-12"])
 
     def test_repo_settings_appear_once_per_repo(self):
-        merged = pr(state="MERGED", mergedAt="2026-12-03T00:00:00Z", closedAt="2026-12-03T00:00:00Z")
-        result = self.run_main({"all": [merged, pr(number=21)]})
+        result = self.run_main({"all": [pr(**MERGED), pr(number=21)]})
         self.assertEqual(result["repo_settings"], {"example-api": {
             "slug": "example-org/example-api", "configured": True, "dev_branch": "dev",
             "release_branch": "main", "default_ticket": None}})
@@ -152,14 +157,9 @@ class Main(unittest.TestCase):
 
 class Login(unittest.TestCase):
     def test_a_failed_first_call_is_named_as_it_happened(self):
-        hung = RuntimeError("gh api gave no answer in 120 seconds")
-        with mock.patch.object(g, "load_settings", return_value=CONFIG), \
-                mock.patch.object(g, "run_gh", side_effect=hung), \
-                mock.patch.object(sys, "argv", ["gather_prs.py"]):
-            with self.assertRaises(SystemExit) as caught:
-                g.main()
-        self.assertIn("gh api user failed", str(caught.exception))
-        self.assertIn("no answer", str(caught.exception))
+        message = main_exit(self, run_gh=mock.Mock(side_effect=RuntimeError("gh api gave no answer in 120 seconds")))
+        self.assertIn("gh api user failed", message)
+        self.assertIn("no answer", message)
 
 
 class GithubSlug(unittest.TestCase):
@@ -230,13 +230,8 @@ class FindRepos(unittest.TestCase):
 
     def test_main_stops_with_the_settings_message(self):
         missing = settings.SettingsError("'repos_root' /gone is not a folder")
-        with mock.patch.object(g, "load_settings", return_value=CONFIG), \
-                mock.patch.object(g, "run_gh", return_value="me\n"), \
-                mock.patch.object(g, "find_repos", side_effect=missing), \
-                mock.patch.object(sys, "argv", ["gather_prs.py"]):
-            with self.assertRaises(SystemExit) as caught:
-                g.main()
-        self.assertEqual(str(caught.exception), "jira-ticket-flow settings: 'repos_root' /gone is not a folder")
+        message = main_exit(self, run_gh=mock.Mock(return_value="me\n"), find_repos=mock.Mock(side_effect=missing))
+        self.assertEqual(message, "jira-ticket-flow settings: 'repos_root' /gone is not a folder")
 
 
 class RunGh(unittest.TestCase):

@@ -270,6 +270,21 @@ class CommandLine(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True,
                               env={"HOME": home, "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
 
+    def db_file(self, reads):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(reads, f)
+        self.addCleanup(Path(f.name).unlink)
+        return f.name
+
+    def render(self, **kw):
+        """The rendered page's render id and its page-data block."""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self.run_script("render", "--out", tmp, **kw)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            page = (Path(tmp) / "index.html").read_text()
+        data = page.split('<script type="application/json" id="page-data">', 1)[1].split("</script>", 1)[0]
+        return out.stdout.split("render id:", 1)[1].strip(), page, json.loads(data)
+
     def test_check_reports_refusals(self):
         out = self.run_script("check", stdin=json.dumps([{"ticket": "PROJ-1", "comment": "x", "status_to": "Blocked"}]))
         self.assertEqual(out.returncode, 1)
@@ -291,35 +306,30 @@ class CommandLine(unittest.TestCase):
         out = self.run_script("check", stdin="[]", with_settings=False)
         self.assertNotEqual(out.returncode, 0)
         self.assertIn("setup", out.stderr)
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({"rows": [], "choices": []}, f)
-        self.addCleanup(Path(f.name).unlink)
-        self.assertEqual(self.run_script("status", "--db", f.name, with_settings=False).returncode, 0)
+        db = self.db_file({"rows": [], "choices": []})
+        self.assertEqual(self.run_script("status", "--db", db, with_settings=False).returncode, 0)
         cutoff = self.run_script("cutoff", with_settings=False)
         self.assertEqual(cutoff.returncode, 0, cutoff.stderr)
         self.assertRegex(cutoff.stdout.strip(), r"Z$")
 
     def test_render_has_no_row_data_and_inlines_assets(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            out = self.run_script("render", "--out", tmp)
-            self.assertEqual(out.returncode, 0, out.stderr)
-            page = (Path(tmp) / "index.html").read_text()
-        self.assertIn("render id:", out.stdout)
+        render_id, page, data = self.render()
         self.assertIn("onSnapshot", page)
         self.assertIn(".only{", page)
-        data = page.split('<script type="application/json" id="page-data">', 1)[1].split("</script>", 1)[0]
-        self.assertEqual(set(json.loads(data)), {"render_id", "server"})
+        self.assertEqual(set(data), {"render_id", "server"})
+        # The id keeps renderTime()'s format in queue_page.js and ends with the page's hash.
+        self.assertRegex(render_id, r"^\d{8}T\d{12}-[0-9a-f]+$")
+        self.assertTrue(render_id.endswith("-" + jq.page_hash("Atlassian MCP")))
+        self.assertEqual(jq.page_state(empty_db(meta=[doc("render", {"id": render_id})]), "Atlassian MCP"), "current")
 
     def test_render_and_declaration_use_the_configured_connector(self):
         work = {"connector": "Jira (Work)"}
-        with tempfile.TemporaryDirectory() as tmp:
-            out = self.run_script("render", "--out", tmp, settings_changes=work)
-            self.assertEqual(out.returncode, 0, out.stderr)
-            page = (Path(tmp) / "index.html").read_text()
-        data = page.split('<script type="application/json" id="page-data">', 1)[1].split("</script>", 1)[0]
-        self.assertEqual(json.loads(data)["server"], "Jira (Work)")
+        self.assertEqual(self.render(settings_changes=work)[2]["server"], "Jira (Work)")
         out = self.run_script("declaration", settings_changes=work)
-        self.assertEqual(json.loads(out.stdout)["mcp"]["servers"][0]["server"], "Jira (Work)")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        server = json.loads(out.stdout)["mcp"]["servers"][0]
+        self.assertEqual(server["server"], "Jira (Work)")
+        self.assertEqual(set(server["tools"]), set(jq.PAGE_TOOLS))
 
     def test_prepare_reads_the_db_as_the_tools_print_it(self):
         pending = {"ticket": "PROJ-2", "source": "ticket-flow", "moment": "start", "drafted": "d2",
@@ -330,15 +340,13 @@ class CommandLine(unittest.TestCase):
                           {"id": "9"}, {"id": "10", "data": "not a document"}, "junk"],
                  "choices": [{"id": 1, "data": {"action": "approve", "item_updated": "d1"}, "version": 2}],
                  "meta": [{"id": "next", "data": {"value": 7}, "version": 4}]}
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(reads, f)
-        self.addCleanup(Path(f.name).unlink)
         drafts = [draft(ticket="PROJ-1"), draft(ticket="PROJ-2"), draft(ticket="PROJ-3")]
-        out = self.run_script("prepare", "--db", f.name, stdin=json.dumps(drafts))
+        out = self.run_script("prepare", "--db", self.db_file(reads), stdin=json.dumps(drafts))
         self.assertEqual(out.returncode, 0, out.stderr)
         result = json.loads(out.stdout)
         report = result["report"]
         self.assertEqual((report["kept_decided"], report["replaced"], report["queued"]), ([1], [2], [7]))
+        self.assertEqual(report["page"], "publish and declare")  # no meta/render yet
         ops = {o["path"]: o for call in result["db_write_calls"] for o in call}
         self.assertEqual((ops["meta/next"]["data"], ops["meta/next"]["ifVersion"]), ({"value": 8}, 4))
         self.assertEqual((ops["rows/2"]["ifVersion"], ops["drafts/2"]["ifVersion"]), (5, 2))
@@ -383,21 +391,12 @@ class PageAsset(unittest.TestCase):
                     jq.page_asset("queue_page.css")
 
 
-
 class PageFreshness(unittest.TestCase):
-    """prepare tells Claude when the live page was built from other code or another declaration."""
+    """prepare tells Claude when the live page was built from other code or another declaration.
+    CommandLine checks a fresh render's id against page_state."""
 
     def db(self, render_id=None):
         return empty_db(meta=[doc("render", {"id": render_id})] if render_id else [])
-
-    def test_render_id_keeps_the_page_format_and_ends_with_the_hash(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            out = CommandLine.run_script(self, "render", "--out", tmp)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        render_id = out.stdout.split("render id:", 1)[1].strip()
-        self.assertRegex(render_id, r"^\d{8}T\d{12}-[0-9a-f]+$")  # renderTime() in queue_page.js
-        self.assertTrue(render_id.endswith("-" + jq.page_hash("Atlassian MCP")))
-        self.assertEqual(jq.page_state(self.db(render_id), "Atlassian MCP"), "current")
 
     def test_other_or_missing_pages_need_publishing(self):
         self.assertEqual(jq.page_state(self.db(), "Atlassian MCP"), "publish and declare")
@@ -418,22 +417,6 @@ class PageFreshness(unittest.TestCase):
         with mock.patch.object(jq, "page_asset", missing):
             self.assertEqual(jq.page_state(self.db("x"), "Atlassian MCP"), "unknown")
 
-    def test_declaration_names_the_connector_and_its_tools(self):
-        out = CommandLine.run_script(self, "declaration")
-        self.assertEqual(out.returncode, 0, out.stderr)
-        server = json.loads(out.stdout)["mcp"]["servers"][0]
-        self.assertEqual(server["server"], "Atlassian MCP")
-        self.assertIn("createJiraIssue", server["tools"])
-        self.assertIn("executeWrite", server["tools"])
-
-    def test_prepare_reports_the_page(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({"rows": [], "choices": [], "meta": []}, f)
-        self.addCleanup(Path(f.name).unlink)
-        out = CommandLine.run_script(self, "prepare", "--db", f.name, stdin=json.dumps([draft()]))
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout)["report"]["page"], "publish and declare")
-
 
 class Settings(unittest.TestCase):
     def raw(self):
@@ -444,121 +427,77 @@ class Settings(unittest.TestCase):
             settings.check(data)
         self.assertIn(words, str(caught.exception))
 
-    def test_defaults_are_filled_in(self):
-        data = self.raw()
-        del data["default_days"]
-        del data["repos"]["example-api"]["release_branch"]
-        loaded = settings.check(data)
-        self.assertEqual(loaded["default_days"], 14)
-        self.assertEqual(loaded["connector"], "Atlassian MCP")
-        self.assertEqual(loaded["repos"]["example-api"]["release_branch"], "main")
+    def test_bad_top_level_values_are_refused(self):
+        cases = {
+            "name": ["  "],
+            "default_days": [True, 0, -3, 2.5, "14"],
+            "repos_root": ["repos"],
+            "notes_dir": ["", "  ", "none", "Plan Notes", 3],
+            "jira_site": ["https://example.atlassian.net", "example.atlassian.net/", "example atlassian.net",
+                          " example.atlassian.net"],
+            "connector": ["", "  ", None, 3],
+        }
+        for key, values in cases.items():
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    self.assertRefused(dict(self.raw(), **{key: value}), f"'{key}'")
+        self.assertRefused(dict(self.raw(), repos_root="~no-such-user-here/repos"), "'repos_root' starts with an unknown home folder")
 
-    def test_empty_name_is_refused(self):
-        data = self.raw()
-        data["name"] = "  "
-        self.assertRefused(data, "'name'")
-
-    def test_project_without_flow_is_refused(self):
-        data = self.raw()
-        del data["projects"]["PROJ"]["flow"]
-        self.assertRefused(data, "project PROJ: 'flow'")
-
-    def test_role_outside_the_flow_is_refused(self):
-        data = self.raw()
-        data["projects"]["PROJ"]["review"] = "Quality Review"
-        self.assertRefused(data, "project PROJ: 'review'")
-
-    def test_repo_without_dev_branch_is_refused(self):
+    def test_bad_repo_values_are_refused(self):
+        cases = {
+            "labels": ["web", ["web", ""], [3]],
+            "release_branch": ["", None, 3],
+            "default_ticket": ["", "PROJ", "proj-1", "PROJ-1\n", 100],
+        }
+        for key, values in cases.items():
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    data = self.raw()
+                    data["repos"]["example-api"][key] = value
+                    self.assertRefused(data, f"repo example-api: '{key}'")
         data = self.raw()
         data["repos"]["example-api"] = {"release_branch": "main"}
         self.assertRefused(data, "repo example-api: 'dev_branch'")
 
-    def test_repo_labels_must_be_label_names(self):
-        for labels in ("web", ["web", ""], [3]):
-            with self.subTest(labels=labels):
+    def test_bad_projects_are_refused(self):
+        fixture = self.raw()["projects"]["PROJ"]
+        no_flow = {k: v for k, v in fixture.items() if k != "flow"}
+        for project, words in ((["To Do", "Done"], "'flow'"), (no_flow, "'flow'"), (dict(fixture, flow=[]), "'flow'"),
+                               (dict(fixture, review="Quality Review"), "'review'")):
+            with self.subTest(project=project):
                 data = self.raw()
-                data["repos"]["example-api"]["labels"] = labels
-                self.assertRefused(data, "repo example-api: 'labels'")
-        data = self.raw()
-        data["repos"]["example-api"]["labels"] = ["web"]
-        self.assertEqual(settings.check(data)["repos"]["example-api"]["labels"], ["web"])
-
-    def test_default_days_must_be_a_whole_number(self):
-        for days in (True, 0, -3, 2.5, "14"):
-            with self.subTest(days=days):
-                self.assertRefused(dict(self.raw(), default_days=days), "'default_days'")
-
-    def test_project_that_is_not_an_object_is_refused(self):
-        data = self.raw()
-        data["projects"]["PROJ"] = ["To Do", "Done"]
-        self.assertRefused(data, "project PROJ: 'flow'")
-
-    def test_missing_file_says_to_run_setup(self):
-        with self.assertRaises(settings.SettingsError) as caught:
-            settings.load(HERE / "fixtures" / "no-such-settings.json")
-        self.assertIn("setup", str(caught.exception))
-
-    def test_repos_root_expands_home_and_must_be_absolute(self):
-        self.assertEqual(settings.check(self.raw())["repos_root"], str(Path.home() / "repos"))
-        for value in ("repos", "~no-such-user-here/repos"):
-            with self.subTest(value=value):
-                self.assertRefused(dict(self.raw(), repos_root=value), "'repos_root'")
-
-    def test_notes_dir_is_optional(self):
-        self.assertNotIn("notes_dir", settings.check(self.raw()))
-
-    def test_notes_dir_expands_home(self):
-        loaded = settings.check(dict(self.raw(), notes_dir="~/Plan Notes"))
-        self.assertEqual(loaded["notes_dir"], str(Path.home() / "Plan Notes"))
-
-    def test_notes_dir_must_be_an_absolute_folder(self):
-        for value in ("", "  ", "none", "Plan Notes", 3):
-            with self.subTest(value=value):
-                self.assertRefused(dict(self.raw(), notes_dir=value), "'notes_dir'")
-
-    def test_jira_site_must_be_a_bare_host(self):
-        for value in ("https://example.atlassian.net", "example.atlassian.net/", "example atlassian.net", " example.atlassian.net"):
-            with self.subTest(value=value):
-                self.assertRefused(dict(self.raw(), jira_site=value), "'jira_site'")
-
-    def test_project_keys_must_be_capitals_and_digits(self):
+                data["projects"]["PROJ"] = project
+                self.assertRefused(data, f"project PROJ: {words}")
         for key in ("proj", "P-1", "1PROJ", "PR OJ", "PROJ\n"):
             with self.subTest(key=key):
                 data = self.raw()
                 data["projects"][key] = data["projects"].pop("PROJ")
                 self.assertRefused(data, f"project {key}: the key")
 
-    def test_connector_when_given_must_be_a_name(self):
-        for value in ("", "  ", None, 3):
-            with self.subTest(value=value):
-                self.assertRefused(dict(self.raw(), connector=value), "'connector'")
-        self.assertEqual(settings.check(dict(self.raw(), connector="Jira (Work)"))["connector"], "Jira (Work)")
-
-    def test_release_branch_when_given_must_be_a_name(self):
-        for value in ("", None, 3):
-            with self.subTest(value=value):
-                data = self.raw()
-                data["repos"]["example-api"]["release_branch"] = value
-                self.assertRefused(data, "repo example-api: 'release_branch'")
-
-    def test_default_ticket_must_be_a_ticket_key_in_any_project(self):
-        for value in ("", "PROJ", "proj-1", "PROJ-1\n", 100):
-            with self.subTest(value=value):
-                data = self.raw()
-                data["repos"]["example-api"]["default_ticket"] = value
-                self.assertRefused(data, "repo example-api: 'default_ticket'")
+    def test_defaults_and_accepted_values(self):
         data = self.raw()
-        data["repos"]["example-api"]["default_ticket"] = "OPS-12"  # comment-only rows may name a project outside the settings
-        self.assertEqual(settings.check(data)["repos"]["example-api"]["default_ticket"], "OPS-12")
-        data["repos"]["example-api"]["default_ticket"] = None  # none, as leaving it out
-        settings.check(data)
-
-    def test_optional_keys_can_be_left_out(self):
-        data = self.raw()
-        data.pop("connector", None)
+        for key in ("default_days", "connector"):
+            data.pop(key, None)
         for repo in data["repos"].values():
             repo.pop("release_branch", None)
             repo.pop("default_ticket", None)
+        loaded = settings.check(data)
+        self.assertEqual(loaded["default_days"], 14)
+        self.assertEqual(loaded["connector"], "Atlassian MCP")
+        self.assertEqual(loaded["repos"]["example-api"]["release_branch"], "main")
+        self.assertEqual(loaded["repos_root"], str(Path.home() / "repos"))
+        self.assertNotIn("notes_dir", loaded)
+
+        data = dict(self.raw(), notes_dir="~/Plan Notes", connector="Jira (Work)")
+        repo = data["repos"]["example-api"]
+        repo["labels"] = ["web"]
+        repo["default_ticket"] = "OPS-12"  # comment-only rows may name a project outside the settings
+        loaded = settings.check(data)
+        self.assertEqual(loaded["notes_dir"], str(Path.home() / "Plan Notes"))
+        self.assertEqual(loaded["connector"], "Jira (Work)")
+        self.assertEqual(loaded["repos"]["example-api"]["labels"], ["web"])
+        self.assertEqual(loaded["repos"]["example-api"]["default_ticket"], "OPS-12")
+        repo["default_ticket"] = None  # none, as leaving it out
         settings.check(data)
 
     def test_a_saved_file_with_a_bad_value_does_not_load(self):
@@ -568,7 +507,6 @@ class Settings(unittest.TestCase):
             with self.assertRaises(settings.SettingsError) as caught:
                 settings.load(path)
         self.assertIn("'jira_site'", str(caught.exception))
-
 
 if __name__ == "__main__":
     unittest.main()
