@@ -55,53 +55,59 @@ def empty_db(**kw):
     return db
 
 
-class Check(unittest.TestCase):
-    def refused(self, d, words):
-        with self.assertRaises(jq.Refused) as ctx:
-            jq.check(d, CONFIG)
-        self.assertIn(words, str(ctx.exception))
+NEW_TICKET = {"project": "PROJ", "type": "Task", "summary": "S", "description": "D",
+              "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-5"}]}
 
-    def test_plain_comment_passes(self):
+
+def new_row(**kw):
+    return draft(ticket="NEW-1", comment=None, new_ticket={**NEW_TICKET, **kw})
+
+
+class Check(unittest.TestCase):
+    def test_refusals(self):
+        cases = [
+            ("not a dict", ["PROJ-1"], "a JSON object"),
+            ("unknown key", draft(colour="red"), "unknown keys"),
+            ("no ticket", draft(ticket=" "), "a draft needs a ticket"),
+            ("nothing to do", draft(comment=""), "needs a comment, status_to"),
+            ("text key", draft(title=3), "title must be text"),
+            ("flags", draft(flags=["ok", ""]), "flags must be a list"),
+            ("bad key", draft(ticket="proj-1"), "isn't a ticket key"),
+            ("key with a newline", draft(ticket="PROJ-1\n"), "isn't a ticket key"),
+            ("new row key with a newline", draft(ticket="NEW-1\n", comment=None, new_ticket=NEW_TICKET), "NEW-n"),
+            ("move, unconfigured project", draft(ticket="ABC-9", status_to="Done"), "only a comment"),
+            ("move outside flow", draft(status_to="Blocked"), "isn't in PROJ's flow"),
+            ("others' move", draft(others_ticket=True, status_to="Review"), "someone else's ticket"),
+            ("others' fields", draft(others_ticket=True, fields={"labels": ["x"]}), "someone else's ticket"),
+            ("field not editable", draft(fields={"priority": "High"}, base={"priority": "Low"}), "can't edit priority"),
+            ("field without base", draft(fields={"summary": "New"}), "needs its live value in base"),
+            ("rich base", draft(fields={"description": "New"}, base={"description": "<p>old</p>"}), "rich content"),
+            ("assignee", draft(fields={"assignee": "abc"}, base={"assignee": None}), "accountId"),
+            ("new row key", draft(comment=None, new_ticket=NEW_TICKET), "NEW-n"),
+            ("new row comment", draft(ticket="NEW-1", new_ticket=NEW_TICKET), "carries no comment"),
+            ("new row extra key", new_row(colour="red"), "new_ticket takes only"),
+            ("new row project", new_row(project="ABC"), "isn't in the settings"),
+            ("new row HTML", new_row(description="<p>D</p>"), "not HTML"),
+            ("new row labels", new_row(labels="api"), "labels must be a list"),
+            ("new row links", new_row(links={"type": "Blocks"}), "links must be a list"),
+            ("new row link ends", new_row(links=[{"type": "Blocks", "inward": "PROJ-2", "outward": "PROJ-5"}]),
+             "one end of each link"),
+        ]
+        for name, bad, words in cases:
+            with self.subTest(name), self.assertRaises(jq.Refused) as ctx:
+                jq.check(bad, CONFIG)
+            self.assertIn(words, str(ctx.exception), name)
+
+    def test_passes(self):
         out = jq.check(draft(), CONFIG)
         self.assertEqual(out["comment"], "Work started in repo on branch tt1-x.")
         self.assertFalse(out["others_ticket"])
-
-    def test_comment_on_unconfigured_project_passes(self):
-        jq.check(draft(ticket="ABC-9"), CONFIG)
-
-    def test_move_on_unconfigured_project_refused(self):
-        self.refused(draft(ticket="ABC-9", status_to="Done"), "only a comment")
-
-    def test_move_outside_flow_refused(self):
-        self.refused(draft(status_to="Blocked"), "isn't in PROJ's flow")
-
-    def test_someone_elses_ticket_gets_comment_only(self):
+        jq.check(draft(ticket="ABC-9"), CONFIG)  # a comment on a project not in the settings
         jq.check(draft(others_ticket=True), CONFIG)
-        self.refused(draft(others_ticket=True, status_to="Review"), "someone else's ticket")
-        self.refused(draft(others_ticket=True, fields={"labels": ["x"]}), "someone else's ticket")
-
-    def test_field_rules(self):
-        self.refused(draft(fields={"priority": "High"}, base={"priority": "Low"}), "can't edit priority")
-        self.refused(draft(fields={"summary": "New"}), "needs its live value in base")
-        self.refused(draft(fields={"description": "New"}, base={"description": "<p>old</p>"}), "rich content")
-        self.refused(draft(fields={"assignee": "abc"}, base={"assignee": None}), "accountId")
+        jq.check(new_row(), CONFIG)
+        jq.check(new_row(links=[{"type": "Blocks", "inward": "NEW", "outward": "NEW-2"}]), CONFIG)
         out = jq.check(draft(fields={"labels": ["api"], "summary": "New"}, base={"summary": "Old", "extra": "x"}), CONFIG)
         self.assertEqual(out["base"], {"summary": "Old"})
-
-    def test_new_ticket_rules(self):
-        nt = {"project": "PROJ", "type": "Task", "summary": "S", "description": "D",
-              "links": [{"type": "Blocks", "inward": "NEW", "outward": "PROJ-5"}]}
-        jq.check(draft(ticket="NEW-1", comment=None, new_ticket=nt), CONFIG)
-        self.refused(draft(ticket="PROJ-1", comment=None, new_ticket=nt), "NEW-n")
-        self.refused(draft(ticket="NEW-1", new_ticket=nt), "carries no comment")
-        self.refused(draft(ticket="NEW-1", comment=None, new_ticket={**nt, "project": "ABC"}), "isn't in the settings")
-        bad = {**nt, "links": [{"type": "Blocks", "inward": "PROJ-2", "outward": "PROJ-5"}]}
-        self.refused(draft(ticket="NEW-1", comment=None, new_ticket=bad), "one end of each link")
-        chained = {**nt, "links": [{"type": "Blocks", "inward": "NEW", "outward": "NEW-2"}]}
-        jq.check(draft(ticket="NEW-1", comment=None, new_ticket=chained), CONFIG)
-
-    def test_unknown_key_refused(self):
-        self.refused(draft(colour="red"), "unknown keys")
 
 
 class Prepare(unittest.TestCase):
@@ -352,8 +358,16 @@ class CommandLine(unittest.TestCase):
     def test_render_has_every_id_the_page_script_uses(self):
         page = jq.render("r1", "Atlassian MCP")
         script = (SCRIPT.parent.parent / "assets" / "queue_page.js").read_text()
-        used = set(re.findall(r"\$\('([\w-]+)'\)", script)) | set(re.findall(r"getElementById\('([\w-]+)'\)", script))
-        self.assertTrue(used)
+        # $() and getElementById() name ids directly, set() names the counts, and section()'s
+        # return values are ids too; page_test.mjs's PAGE_IDS lists the ids its fake page has.
+        used = set()
+        for pattern in (r"\$\('([\w-]+)'\)", r"getElementById\('([\w-]+)'\)", r"\bset\('([\w-]+)'"):
+            used |= set(re.findall(pattern, script))
+        section = re.search(r"function section\(id\) \{(.*?)\n\}", script, re.S).group(1)
+        used |= set(re.findall(r"return '([\w-]+)';", section))
+        fake = re.search(r"const PAGE_IDS = \[(.*?)\];", (HERE / "page_test.mjs").read_text(), re.S).group(1)
+        used |= set(re.findall(r"'([\w-]+)'", fake))
+        self.assertTrue({"n-post", "to-post", "log"} <= used)
         missing = sorted(i for i in used if f'id="{i}"' not in page)
         self.assertEqual(missing, [], "ids the script uses but render() lacks")
 
