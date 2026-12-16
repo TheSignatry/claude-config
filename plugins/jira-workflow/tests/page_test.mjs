@@ -378,13 +378,14 @@ test('someone else\'s ticket: the move is left alone', async () => {
 test('a new ticket reads as sentences, not JSON', async () => {
   const t = {project: 'TT', type: 'Task', summary: 'Follow up', description: 'Do the thing.', labels: ['NPS'],
     assignee: {accountId: 'acc-123456789'}, links: [{type: 'Blocks', inward: 'NEW', outward: 'TT-9', wording: 'blocks'},
-      {type: 'Relates', inward: 'NEW-2', outward: 'NEW', wording: 'relates to'}]};
+      {type: 'Relates', inward: 'NEW-2', outward: 'NEW', wording: 'relates to'}, {type: 'Cloners', inward: 'TT-7', outward: 'NEW'}]};
   const page = await load({rows: {1: row(1, 'NEW-1'), 2: row(2, 'NEW-2')},
     drafts: {1: draft(1, {new_ticket: t}), 2: draft(2, {new_ticket: {...t, links: []}})}});
   const text = card(page, 1).allText;
   assert.doesNotMatch(text, /[[{]"/, 'no raw JSON');
   assert.match(text, /This new ticket blocks TT-9 \(Blocks link\)/);
   assert.match(text, /Row 2's new ticket relates to this new ticket \(Relates link\)/);
+  assert.match(text, /Cloners link from TT-7 to this new ticket/, 'a link without wording names its type');
   assert.match(text, /Assign to account …456789/);
   assert.ok(card(page, 1).find(e => e.className === 'chip' && e.textContent === 'NPS'), 'labels as chips');
 });

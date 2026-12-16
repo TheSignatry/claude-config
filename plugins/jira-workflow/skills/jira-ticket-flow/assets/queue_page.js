@@ -25,6 +25,7 @@ const calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion:
 const ENTER_MS = 700;  // the longest entrance animation in queue_page.css
 const HALTED = ['Blocked', 'Canceled', 'ARCHIVED'];
 const ACTIONS = ['approve', 'reject', 'applying', 'done', 'failed'];
+const CLOSED = ['done', 'reject', 'failed'];  // a row in one of these leaves for the log
 const CARRY = ['comment', 'comment_only', 'comment_id', 'created_key'];  // kept as a row moves from approve to done
 const SERVER = DATA.server || 'Atlassian MCP';  // the connector's name from the settings, as the page declares it
 const KEY = /^([A-Z][A-Z0-9]*)-\d+$/;
@@ -148,7 +149,7 @@ function changeText(id) {
 
 function section(id) {
   const s = state(id);
-  if (['done', 'reject', 'failed'].includes(s)) return 'log';
+  if (CLOSED.includes(s)) return 'log';
   if ((s === 'approve' || s === 'applying') && commentOf(id)) return 'to-post';
   return 'review';
 }
@@ -203,14 +204,13 @@ function paintAll() {
 function paintNotice() {
   const box = $('done-note');
   const s = notice && rows.has(notice.id) ? state(notice.id) : '';
-  if (!['done', 'reject', 'failed'].includes(s)) { box.hidden = true; box.replaceChildren(); return; }
+  if (!CLOSED.includes(s)) { box.hidden = true; box.replaceChildren(); return; }
   const id = notice.id, d = decided.get(id) || {};
   const notes = Array.isArray(d.notes) ? d.notes.filter(n => typeof n === 'string') : [];
   const said = {done: `Row ${id} finished`, reject: `Row ${id} rejected`, failed: `Row ${id} closed as failed`}[s];
   const parts = [el('span', {textContent: said + (s === 'done' && notes.length ? ': ' + notes.join('; ') : '') + '.'})];
-  if (s === 'done' && typeof d.result === 'string' && d.result.startsWith('https://')) {
-    parts.push(el('a', {href: d.result, textContent: d.result.includes('focusedCommentId') ? 'See the comment' : 'See the ticket'}));
-  }
+  const link = s === 'done' && resultLink(d, 'See the comment', 'See the ticket');
+  if (link) parts.push(link);
   if (s !== 'done' && canUndo(id)) parts.push(button('Undo', () => undo(id)));
   parts.push(button('Dismiss', () => { notice = null; paintAll(); }, 'quiet'));
   box.replaceChildren(...parts);
@@ -256,14 +256,19 @@ function approvable(ids) {
     && (!!(drafts.get(id) || {}).comment || !jira));
 }
 
+// A finished row's result as a link, only when the page saved an https URL for it.
+function resultLink(d, commentText, ticketText) {
+  if (typeof d.result !== 'string' || !d.result.startsWith('https://')) return null;
+  return el('a', {href: d.result, textContent: d.result.includes('focusedCommentId') ? commentText : ticketText});
+}
+
 function logRow(id) {
   const row = rows.get(id), d = decided.get(id) || {};
   const s = state(id);
   const key = s === 'done' && d.created_key ? d.created_key : row.ticket;
   const result = el('td');
-  if (s === 'done' && typeof d.result === 'string' && d.result.startsWith('https://')) {
-    result.appendChild(el('a', {href: d.result, textContent: d.result.includes('focusedCommentId') ? 'posted comment' : 'ticket'}));
-  }
+  const link = s === 'done' && resultLink(d, 'posted comment', 'ticket');
+  if (link) result.appendChild(link);
   if (s === 'failed' && typeof d.reason === 'string') result.appendChild(el('span', {textContent: d.reason + ' '}));
   if ((s === 'reject' || s === 'failed') && canUndo(id)) result.appendChild(button('Undo', () => undo(id)));
   const tr = el('tr');
@@ -308,8 +313,7 @@ function endName(end, self) {
 
 function newTicketDetails(id, t) {
   const links = (t.links || []).map(l => {
-    const words = l.wording || `${l.type} link to`;
-    const line = `${endName(l.inward, id)} ${words} ${endName(l.outward, id)}${typeNote(l)}`;
+    const line = linkText(l, end => endName(end, id));
     return el('li', {textContent: line.charAt(0).toUpperCase() + line.slice(1)});
   });
   return dl([
@@ -403,6 +407,7 @@ function controls(id, s) {
   const row = el('div', {className: 'row'});
   box.appendChild(row);
   const decidedBox = text => box.insertBefore(el('p', {className: 'decided', textContent: text}), row);
+  const jiraButton = (label, cls) => { const b = button(label, () => prepare(id), cls); b.disabled = !jira; return b; };  // needs the connector
   if (!db) return box;
   if (s === 'pending' && editing.has(id)) {
     const area = el('textarea', {rows: rowsFor(editing.get(id)), value: editing.get(id)});
@@ -439,36 +444,28 @@ function controls(id, s) {
     row.appendChild(button('Undo', () => undo(id)));
     return box;
   }
-  if (s === 'approve' && has) {
-    const d = decided.get(id);
-    decidedBox(`Approved${typeof d.comment === 'string' ? ' with your wording' : ''}${d.comment_only ? ', comment only' : ''}. Copy the comment, post it in Jira, then click Mark posted.`);
-    // A pasted @Name is plain text in Jira; only a mention picked from Jira's list notifies anyone.
-    if (/(^|\s)@[A-Z]/.test(commentOf(id))) box.appendChild(el('p', {className: 'hint', textContent: "Before posting, delete each @Name and type @ to pick the person from Jira's list, or they won't be notified."}));
-    const copied = copiedAt.has(id);
-    row.appendChild(button(copied ? 'Copied' : 'Copy comment', () => copy(id), copied ? 'go copied' : 'go'));
-    const key = rows.get(id).ticket;
-    if (config && config.base && KEY.test(String(key || ''))) row.appendChild(el('a', {className: 'linkbtn', href: config.base + key, textContent: `Open ${key}`}));
-    const mark = button('Mark posted', () => prepare(id));
-    mark.disabled = !jira;
-    row.appendChild(mark);
-    row.appendChild(button('Reject', () => save(id, 'reject')));
-    row.appendChild(button('Undo', () => undo(id)));
-    return box;
-  }
   if (s === 'approve') {
-    decidedBox('Approved. Apply it in Jira when the Atlassian connector is connected.');
-    const apply = button('Apply in Jira', () => prepare(id), 'go');
-    apply.disabled = !jira;
-    row.appendChild(apply);
+    if (has) {
+      const d = decided.get(id);
+      decidedBox(`Approved${typeof d.comment === 'string' ? ' with your wording' : ''}${d.comment_only ? ', comment only' : ''}. Copy the comment, post it in Jira, then click Mark posted.`);
+      // A pasted @Name is plain text in Jira; only a mention picked from Jira's list notifies anyone.
+      if (/(^|\s)@[A-Z]/.test(commentOf(id))) box.appendChild(el('p', {className: 'hint', textContent: "Before posting, delete each @Name and type @ to pick the person from Jira's list, or they won't be notified."}));
+      const copied = copiedAt.has(id);
+      row.appendChild(button(copied ? 'Copied' : 'Copy comment', () => copy(id), copied ? 'go copied' : 'go'));
+      const key = rows.get(id).ticket;
+      if (config && config.base && KEY.test(String(key || ''))) row.appendChild(el('a', {className: 'linkbtn', href: config.base + key, textContent: `Open ${key}`}));
+      row.appendChild(jiraButton('Mark posted'));
+    } else {
+      decidedBox('Approved. Apply it in Jira when the Atlassian connector is connected.');
+      row.appendChild(jiraButton('Apply in Jira', 'go'));
+    }
     row.appendChild(button('Reject', () => save(id, 'reject')));
     row.appendChild(button('Undo', () => undo(id)));
     return box;
   }
   if (s === 'applying') {
     decidedBox('Applying in Jira did not finish, or is running now. Try again re-reads the ticket before changing anything.');
-    const retry = button('Try again', () => prepare(id), 'go');
-    retry.disabled = !jira;
-    row.appendChild(retry);
+    row.appendChild(jiraButton('Try again', 'go'));
     row.appendChild(button('Close as failed', () => closeFailed(id)));
   }
   return box;
@@ -512,7 +509,7 @@ async function save(id, action, extra) {
   try {
     await db.doc('choices/' + id).set(data);
     decided.set(id, data);  // the snapshot confirms it; this keeps the next step from racing it
-    if (['done', 'reject', 'failed'].includes(action)) setNotice(id);
+    if (CLOSED.includes(action)) setNotice(id);
     return true;
   } catch (err) {
     setError(id, 'Could not save this. Try again.');
@@ -748,15 +745,17 @@ function resolveEnd(end, self) {
   return {stop: `This row waits for row ${id} to create ${end}. Apply row ${id} first, then try again.`, wait: true};
 }
 
-function linkText(link, key) {
-  const name = end => end === 'NEW' ? (key || 'the new ticket') : end;
-  return link.wording ? `${name(link.inward)} ${link.wording} ${name(link.outward)}${typeNote(link)}` : `${link.type} link from ${name(link.inward)} to ${name(link.outward)}`;
+// A link as the reviewer reads it, with name() naming each end. The wording is Claude's; the
+// type is what Jira gets. Both show, so the user approves the real link.
+function linkText(link, name) {
+  const from = name(link.inward), to = name(link.outward);
+  return link.wording ? `${from} ${link.wording} ${to} (${link.type} link)` : `${link.type} link from ${from} to ${to}`;
 }
 
-// The wording is Claude's; the type is what Jira gets. Both show, so the user approves the real link.
-function typeNote(link) {
-  return link.wording ? ` (${link.type} link)` : '';
-}
+// Names a link end once the new ticket's key is known (or not yet: "the new ticket").
+const newAs = key => end => end === 'NEW' ? (key || 'the new ticket') : end;
+
+const manyTickets = (t, found) => `More than one ${t.project} ticket you made has this summary (${found.join(', ')}). Close this as failed and link them in Jira by hand.`;
 
 // On the new ticket, a link created with the new ticket as the inward end shows the other
 // ticket as outwardIssue, and the other way round.
@@ -845,12 +844,12 @@ async function prepareTicket(id, spec) {
   }
   const prior = (decided.get(id) || {}).created_key;
   const found = prior ? [prior] : await findCreated(spec);
-  if (found.length > 1) return {stop: `More than one ${t.project} ticket you made has this summary (${found.join(', ')}). Close this as failed and link them in Jira by hand.`};
+  if (found.length > 1) return {stop: manyTickets(t, found)};
   const extras = [t.labels && t.labels.length ? `labels ${t.labels.join(', ')}` : '', t.assignee ? 'assigned as drafted' : '', t.parent ? `parent ${t.parent}` : ''].filter(Boolean);
   const lines = [found.length
     ? `Use ${found[0]}, which you already created with this summary, instead of creating another.`
     : `Create a ${t.project} ${t.type}, "${t.summary}", with the description shown (${wordCount(t.description)} words)${extras.length ? ', ' + extras.join(', ') : ''}, under your account.`];
-  for (const l of links) lines.push(`Link: ${linkText(l, found[0])}.`);
+  for (const l of links) lines.push(`Link: ${linkText(l, newAs(found[0]))}.`);
   return {lines, plan: {existing: found[0] || '', links}};
 }
 
@@ -919,19 +918,20 @@ async function applyTicket(id, spec, plan) {
     notes.push(`used ${key}, created earlier`);
   } else {
     const found = await findCreated(spec);
-    if (found.length > 1) return stop(id, `More than one ${t.project} ticket you made has this summary (${found.join(', ')}). Close this as failed and link them in Jira by hand.`);
+    if (found.length > 1) return stop(id, manyTickets(t, found));
     key = found[0] || await createTicket(t);
     notes.push(found[0] ? `used ${key}, created earlier` : `created ${key}`);
     if (!(await save(id, 'applying', {created_key: key}))) return stop(id, `${key} exists in Jira, but this page could not note that. Try again: it finds ${key} first.`);
     busy(id, true);
   }
   for (const l of plan.links) {
-    if (hasLink(await readLinks(key), l)) { notes.push(`already linked: ${linkText(l, key)}`); continue; }
+    const words = linkText(l, newAs(key));
+    if (hasLink(await readLinks(key), l)) { notes.push(`already linked: ${words}`); continue; }
     const inward = l.inward === 'NEW' ? key : l.inward;
     const outward = l.outward === 'NEW' ? key : l.outward;
     await call('executeWrite', {name: 'createJiraIssueLink', cloudId: config.site, inputs: {linkType: l.type, inwardIssue: inward, outwardIssue: outward}});
-    if (!hasLink(await readLinks(key), l)) throw {code: 'tool_error', message: `The link "${linkText(l, key)}" did not show on ${key} as drafted. Check ${key}'s links in Jira.`};
-    notes.push(`linked: ${linkText(l, key)}`);
+    if (!hasLink(await readLinks(key), l)) throw {code: 'tool_error', message: `The link "${words}" did not show on ${key} as drafted. Check ${key}'s links in Jira.`};
+    notes.push(`linked: ${words}`);
   }
   plans.delete(id);
   await save(id, 'done', {result: config.base + key, created_key: key, notes});
@@ -955,8 +955,7 @@ async function applyNow(id) {
     if (fp.stop) return stop(id, fp.stop);
     const sp = statusPlan(spec, issue, myId);
     if (sp.move && issue.status !== plan.from) throw {code: 'changed', message: `${spec.key} is now ${issue.status}, not ${plan.from}. Try again to check it afresh.`};
-    // Saved first: only the owner can write here, so nobody else's click reaches Jira.
-    // The values being replaced are kept with it, as an undo copy.
+    // Saved first, as in applyTicket, with the values being replaced kept as an undo copy.
     const extra = {before: fp.before};
     if (plan.commentId) extra.comment_id = plan.commentId;
     if (!(await save(id, 'applying', extra))) return;
