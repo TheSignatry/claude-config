@@ -84,7 +84,6 @@ import argparse
 import base64
 import datetime as dt
 import hashlib
-import html
 import itertools
 import json
 import re
@@ -413,10 +412,6 @@ def batches(ops: list[dict]) -> list[list[dict]]:
     if current:
         calls.append(current)
     return calls
-
-
-def esc(value: object) -> str:
-    return html.escape(str(value or ""), quote=True)
 
 
 def logo_html() -> str:

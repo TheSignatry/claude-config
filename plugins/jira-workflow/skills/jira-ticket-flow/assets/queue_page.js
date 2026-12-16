@@ -394,7 +394,7 @@ function build(card, id) {
     ]), plan.at));
   }
   card.replaceChildren(el('div', {className: 'num', textContent: id}), el('div', {className: 'body'}, parts));
-  if (busyIds.has(id)) disable(card, true);
+  if (busyIds.has(id)) disable(card);
 }
 
 function controls(id, s) {
@@ -474,8 +474,8 @@ function controls(id, s) {
   return box;
 }
 
-function disable(card, on) {
-  const walk = e => { if (e.tagName === 'BUTTON') e.disabled = on || e.disabled; (e.children ? [...e.children] : []).forEach(walk); };
+function disable(card) {
+  const walk = e => { if (e.tagName === 'BUTTON') e.disabled = true; (e.children ? [...e.children] : []).forEach(walk); };
   walk(card);
 }
 
@@ -483,7 +483,7 @@ function busy(id, on) {
   if (on) busyIds.add(id); else busyIds.delete(id);
   const card = cards.get(id);
   if (card && on && !editing.has(id)) build(card, id);
-  else if (card && on) disable(card, true);
+  else if (card && on) disable(card);
   if (!on) paintAll();
 }
 
