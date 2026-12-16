@@ -175,26 +175,27 @@ def run_package_phase(skill_dirs, lint_results, budget_index):
     return results
 
 
-def run_test_phase(skill_dirs):
-    """Runs each skill's tests/ suite, returning {name: {"ok", "note"}} for the
-    skills that have one. The note is unittest's own last line ("OK",
-    "FAILED (failures=2)") with the test count."""
+def run_test_phase(dirs):
+    """Runs the tests/ suite of each skill or plugin folder that has one, returning
+    {name: {"ok", "skipped", "note"}}. The note is unittest's own last line ("OK",
+    "FAILED (failures=2)") with the test count; skipped says some tests were skipped."""
     results = {}
-    for skill_dir in skill_dirs:
-        if not (skill_dir / "tests").is_dir():
+    for folder in dirs:
+        if not (folder / "tests").is_dir():
             continue
         try:
             proc = subprocess.run(
                 [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
-                cwd=skill_dir, capture_output=True, text=True, timeout=600,
+                cwd=folder, capture_output=True, text=True, timeout=600,
             )
         except subprocess.TimeoutExpired:
-            results[skill_dir.name] = {"ok": False, "note": "timed out after 600s"}
+            results[folder.name] = {"ok": False, "skipped": False, "note": "timed out after 600s"}
             continue
         lines = [l.strip() for l in proc.stderr.splitlines() if l.strip()]
         ran = next((l for l in reversed(lines) if l.startswith("Ran ")), "no tests ran")
         status = lines[-1] if lines else "no output"
-        results[skill_dir.name] = {"ok": proc.returncode == 0, "note": f"{ran.split(' in ')[0]}, {status}"}
+        results[folder.name] = {"ok": proc.returncode == 0, "skipped": "skipped=" in status,
+                                "note": f"{ran.split(' in ')[0]}, {status}"}
     return results
 
 
@@ -219,7 +220,7 @@ def print_summary(names, lint_results, budget_results, package_results, deferred
         elif not test["ok"]:
             test_status = "FAIL"
         else:
-            test_status = "PASS*" if "skipped=" in test["note"] else "PASS"  # * : some tests skipped
+            test_status = "PASS*" if test["skipped"] else "PASS"
 
         pkg = package_results.get(name, {})
         pkg_note = pkg.get("note") or pkg.get("reason") or "n/a"
@@ -254,7 +255,7 @@ def print_summary(names, lint_results, budget_results, package_results, deferred
     warnings.extend(
         f"{name}: tests passed, but some were skipped ({result['note']}); find out why before trusting the PASS"
         for name, result in sorted(test_results.items())
-        if result["ok"] and "skipped=" in result["note"]
+        if result["ok"] and result["skipped"]
     )
     warnings.extend(deferred_gap_issues)
     warnings.extend(f"README.md: {msg}" for msg in readme_issues)
