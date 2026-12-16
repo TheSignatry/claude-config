@@ -90,19 +90,19 @@ import re
 import sys
 from pathlib import Path
 
-from settings import load_or_exit as load_settings
+from settings import TICKET_KEY, is_text, load_or_exit as load_settings
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"  # page script and styles; logos from signatry-brand-core
 KEEP_CLOSED_DAYS = 30
 BATCH = 50  # db_write takes at most 50 ops a call
 PAGE_FIELDS = ("description", "summary", "labels", "assignee")  # the field edits the page makes
-DRAFT_KEYS = {"ticket", "title", "repo", "source", "moment", "status_from", "status_to", "comment",
-              "new_ticket", "fields", "base", "flags", "others_ticket", "plan"}
+ROW_KEYS = ("ticket", "title", "repo", "source", "moment", "plan")  # a draft's rows/{n} index
+BODY_KEYS = ("status_from", "status_to", "comment", "new_ticket", "fields", "base", "flags", "others_ticket")  # drafts/{n}
+DRAFT_KEYS = set(ROW_KEYS + BODY_KEYS)
 NEW_TICKET_KEYS = {"project", "type", "summary", "description", "labels", "assignee", "parent", "links"}
 OPEN_ACTIONS = ("approve", "applying")  # decided but not finished: the row is kept, never redrafted
 CLOSED_ACTIONS = ("done", "reject", "failed")
-TICKET_KEY = re.compile(r"^([A-Z][A-Z0-9]*)-\d+$")
-NEW_KEY = re.compile(r"^NEW-\d+$")
+NEW_KEY = re.compile(r"NEW-\d+")
 # Jira returns a body as HTML when it holds media, mentions, panels, and the like; the
 # page can't edit those without dropping them. Same test as isRich() in queue_page.js.
 RICH = re.compile(r"</?(p|div|span|a|img|table|ul|ol|li|h[1-6]|br|pre|code|strong|em)\b[^>]*>", re.I)
@@ -125,7 +125,7 @@ def page_config(config: dict) -> dict:
     site = config.get("jira_site") or ""
     projects = {key: {"flow": list(p.get("flow") or [])} for key, p in (config.get("projects") or {}).items()}
     body = {"site": site, "base": f"https://{site}/browse/" if site else "", "projects": projects}
-    body["hash"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+    body["hash"] = body_hash(body)
     return body
 
 
@@ -137,10 +137,6 @@ def account_id(value: object) -> str | None:
     return None
 
 
-def text(value: object) -> bool:
-    return isinstance(value, str) and bool(value.strip())
-
-
 def check_fields(draft: dict) -> None:
     fields, base = draft.get("fields"), draft.get("base") or {}
     if not isinstance(fields, dict) or not fields or not isinstance(base, dict):
@@ -149,7 +145,7 @@ def check_fields(draft: dict) -> None:
         if name not in PAGE_FIELDS:
             raise Refused(f"the page can't edit {name}; only {', '.join(PAGE_FIELDS)}. Give the user the change to make in Jira by hand")
         if name == "labels":
-            if not (isinstance(value, list) and value and all(text(x) for x in value)):
+            if not (isinstance(value, list) and value and all(is_text(x) for x in value)):
                 raise Refused("labels must be a non-empty list of names (the page only adds labels)")
             continue
         if name not in base:
@@ -158,7 +154,7 @@ def check_fields(draft: dict) -> None:
             if not account_id(value) or not (base[name] is None or account_id(base[name])):
                 raise Refused('assignee and its base must be {"accountId": "..."} (base may be null)')
             continue
-        if not text(value) or not isinstance(base[name], str):
+        if not is_text(value) or not isinstance(base[name], str):
             raise Refused(f"{name} and its base must be text")
         if RICH.search(base[name]):
             raise Refused(f"the ticket's {name} has rich content (images, mentions, or panels) that the edit would drop. "
@@ -167,7 +163,7 @@ def check_fields(draft: dict) -> None:
 
 def check_new_ticket(draft: dict, config: dict) -> None:
     ticket = draft["new_ticket"]
-    if not NEW_KEY.match(draft["ticket"]):
+    if not NEW_KEY.fullmatch(draft["ticket"]):
         raise Refused('a new ticket row needs "ticket": "NEW-n"')
     if draft.get("comment") or draft.get("status_to") or draft.get("fields"):
         raise Refused("a new ticket row carries no comment, status move, or field edits; queue those as their own rows once it exists")
@@ -176,27 +172,27 @@ def check_new_ticket(draft: dict, config: dict) -> None:
     if ticket.get("project") not in (config.get("projects") or {}):
         raise Refused(f"new_ticket project {ticket.get('project')!r} isn't in the settings")
     for key in ("type", "summary", "description"):
-        if not text(ticket.get(key)):
+        if not is_text(ticket.get(key)):
             raise Refused(f"new_ticket needs {key}")
     if RICH.search(ticket["description"]):
         raise Refused("new_ticket description must be plain text or Markdown, not HTML")
     labels = ticket.get("labels", [])
-    if not (isinstance(labels, list) and all(text(x) for x in labels)):
+    if not (isinstance(labels, list) and all(is_text(x) for x in labels)):
         raise Refused("new_ticket labels must be a list of names")
     if "assignee" in ticket and not account_id(ticket["assignee"]):
         raise Refused('new_ticket assignee must be {"accountId": "..."}')
-    if "parent" in ticket and not TICKET_KEY.match(str(ticket["parent"])):
+    if "parent" in ticket and not TICKET_KEY.fullmatch(str(ticket["parent"])):
         raise Refused("new_ticket parent must be a ticket key")
     links = ticket.get("links", [])
     if not isinstance(links, list):
         raise Refused("new_ticket links must be a list")
     for link in links:
         if not (isinstance(link, dict) and {"type", "inward", "outward"} <= set(link) <= {"type", "inward", "outward", "wording"}
-                and text(link["type"]) and isinstance(link.get("wording", ""), str)):
+                and is_text(link["type"]) and isinstance(link.get("wording", ""), str)):
             raise Refused('each link is {"type", "inward", "outward", "wording"}')
         ends = [str(link["inward"]), str(link["outward"])]
         other = [e for e in ends if e != "NEW"]
-        if len(other) != 1 or not (TICKET_KEY.match(other[0]) or NEW_KEY.match(other[0])) or other[0] == draft["ticket"]:
+        if len(other) != 1 or not (TICKET_KEY.fullmatch(other[0]) or NEW_KEY.fullmatch(other[0])) or other[0] == draft["ticket"]:
             raise Refused('one end of each link is "NEW" (this ticket); the other is a ticket key or another row\'s NEW-n')
 
 
@@ -207,7 +203,7 @@ def check(draft: dict, config: dict) -> dict:
     unknown = set(draft) - DRAFT_KEYS
     if unknown:
         raise Refused(f"unknown keys: {', '.join(sorted(unknown))}")
-    if not text(draft.get("ticket")):
+    if not is_text(draft.get("ticket")):
         raise Refused("a draft needs a ticket")
     if not any(draft.get(k) for k in ("comment", "status_to", "new_ticket", "fields")):
         raise Refused("a draft needs a comment, status_to, new_ticket, or fields")
@@ -215,12 +211,12 @@ def check(draft: dict, config: dict) -> dict:
         if draft.get(key) is not None and not isinstance(draft[key], str):
             raise Refused(f"{key} must be text")
     flags = draft.get("flags") or []
-    if not (isinstance(flags, list) and all(text(f) for f in flags)):
+    if not (isinstance(flags, list) and all(is_text(f) for f in flags)):
         raise Refused("flags must be a list of sentences")
     if draft.get("new_ticket"):
         check_new_ticket(draft, config)
     else:
-        match = TICKET_KEY.match(draft["ticket"])
+        match = TICKET_KEY.fullmatch(draft["ticket"])
         if not match:
             raise Refused(f"{draft['ticket']!r} isn't a ticket key")
         if draft.get("status_to") or draft.get("fields"):
@@ -300,23 +296,22 @@ def prepare(db: dict, drafts: list[dict], config: dict) -> tuple[list[dict], dic
     number = int(nxt["data"]["value"]) if nxt else 1 + max((int(i) for i in db["rows"]), default=0)
     for draft in drafts:
         key = (draft["ticket"], draft["source"], draft["moment"])
-        match = None
+        pending = None
         for doc in db["rows"].values():
             row = doc["data"]
             if (row.get("ticket"), row.get("source"), row.get("moment")) != key or row.get("logged"):
                 continue
             decision = decision_for(db, row)
             if decision is None or decision.get("action") in OPEN_ACTIONS:
-                match = (doc, decision)
-        body = {k: draft[k] for k in ("status_from", "status_to", "comment", "new_ticket", "fields", "base",
-                                      "flags", "others_ticket")}
-        index = {k: draft[k] for k in ("ticket", "title", "repo", "source", "moment", "plan")}
-        if match and match[1] is not None:
-            report["kept_decided"].append(match[0]["data"]["id"])
-            continue
-        if match:
-            doc = match[0]
+                pending = (doc, decision)
+        body = {k: draft[k] for k in BODY_KEYS}
+        index = {k: draft[k] for k in ROW_KEYS}
+        if pending:
+            doc, decision = pending
             row = doc["data"]
+            if decision is not None:
+                report["kept_decided"].append(row["id"])
+                continue
             if row.get("body_hash") == body_hash(body) and all(row.get(k) == v for k, v in index.items()):
                 report["unchanged"].append(row["id"])
                 continue

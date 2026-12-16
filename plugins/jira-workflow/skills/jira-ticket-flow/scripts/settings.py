@@ -24,15 +24,15 @@ DECLINED = SETTINGS.with_name("setup-declined")  # the session-start hook skips 
 DEFAULTS = {"default_days": 14, "connector": "Atlassian MCP"}
 REQUIRED_TEXT = ("name", "repos_root", "jira_site", "github_owner")
 ROLES = ("in_progress", "review", "done")
-PROJECT_KEY = re.compile(r"[A-Z][A-Z0-9]*")  # as jira_queue.TICKET_KEY and the page expect
-TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]*-\d+")
+PROJECT_KEY = re.compile(r"[A-Z][A-Z0-9]*")  # as the page expects; use fullmatch with both
+TICKET_KEY = re.compile(r"([A-Z][A-Z0-9]*)-\d+")  # group 1 is the project
 
 
 class SettingsError(Exception):
     """The settings file is missing or doesn't hold what the skills need."""
 
 
-def _text(value: object) -> bool:
+def is_text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
@@ -41,12 +41,12 @@ def check(settings: object) -> dict:
     if not isinstance(settings, dict):
         raise SettingsError("settings must be a JSON object")
     for key in REQUIRED_TEXT:
-        if not _text(settings.get(key)):
+        if not is_text(settings.get(key)):
             raise SettingsError(f"'{key}' is missing or empty")
     site = settings["jira_site"]  # saved as given, so stray spaces would reach every link
     if "://" in site or "/" in site or any(c.isspace() for c in site):
         raise SettingsError("'jira_site' must be the bare host name, such as example.atlassian.net")
-    if "connector" in settings and not _text(settings["connector"]):
+    if "connector" in settings and not is_text(settings["connector"]):
         raise SettingsError("'connector' must be the Atlassian connector's name; leave it out for \"Atlassian MCP\"")
     projects = settings.get("projects")
     if not isinstance(projects, dict) or not projects:
@@ -55,7 +55,7 @@ def check(settings: object) -> dict:
         if not PROJECT_KEY.fullmatch(key):
             raise SettingsError(f"project {key}: the key must be capital letters and digits, such as PROJ")
         flow = project.get("flow") if isinstance(project, dict) else None
-        if not (isinstance(flow, list) and flow and all(_text(s) for s in flow)):
+        if not (isinstance(flow, list) and flow and all(is_text(s) for s in flow)):
             raise SettingsError(f"project {key}: 'flow' must be a non-empty list of status names")
         for role in ROLES:
             if project.get(role) not in flow:
@@ -65,11 +65,11 @@ def check(settings: object) -> dict:
         raise SettingsError("'repos' must be an object")
     filled = {}
     for name, repo in repos.items():
-        if not (isinstance(repo, dict) and _text(repo.get("dev_branch"))):
+        if not (isinstance(repo, dict) and is_text(repo.get("dev_branch"))):
             raise SettingsError(f"repo {name}: 'dev_branch' is missing or empty")
-        if "labels" in repo and not (isinstance(repo["labels"], list) and all(_text(x) for x in repo["labels"])):
+        if "labels" in repo and not (isinstance(repo["labels"], list) and all(is_text(x) for x in repo["labels"])):
             raise SettingsError(f"repo {name}: 'labels' must be a list of label names")
-        if "release_branch" in repo and not _text(repo["release_branch"]):
+        if "release_branch" in repo and not is_text(repo["release_branch"]):
             raise SettingsError(f"repo {name}: 'release_branch' must be a branch name; leave it out for main")
         ticket = repo.get("default_ticket")  # null means none, as leaving it out does
         if ticket is not None and not (isinstance(ticket, str) and TICKET_KEY.fullmatch(ticket)):
@@ -88,7 +88,7 @@ def check(settings: object) -> dict:
 
 def _folder(key: str, value: object, *, example: str, if_empty: str = "is missing or empty") -> str:
     """A folder setting, absolute with ~ expanded; a relative path would depend on where a script runs."""
-    if not _text(value):
+    if not is_text(value):
         raise SettingsError(f"'{key}' {if_empty}")
     try:
         path = Path(value.strip()).expanduser()
