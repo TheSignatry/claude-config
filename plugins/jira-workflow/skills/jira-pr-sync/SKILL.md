@@ -29,7 +29,7 @@ If invoked with `--help` or `-h` alone, print the Usage block and stop.
 
 ## Rules
 
-1. **Claude only queues; the user decides and finishes every row on the queue page.** Comments and transitions are visible to the whole team (IT14 Policy 1: a person reviews AI output before it goes out). The user posts each comment by hand; the page then checks it is on the ticket and makes the transition on the user's click. Claude never posts a comment, makes a transition, or asks for an approval in chat. `--dry-run` stops at the preview.
+1. **Claude only queues; the user decides and finishes every row on the queue page.** Comments and transitions are visible to the whole team (IT14 Policy 1: a person reviews AI output before it goes out). The user posts each comment by hand; the page then checks it is on the ticket and makes the transition on the user's click. Claude never posts a comment, makes a transition, or asks for an approval in chat. `--dry-run` queues nothing and stops at Step 4.
 2. **Read-only toward GitHub and git.** `gh` reads only. No comments, labels, or edits on PRs, and no git operations in the repos.
 3. **Status only moves forward** along the project's `flow` in the settings file. A ticket whose status is not in its `flow` (Blocked, Canceled, ARCHIVED, Template) or is in the Done category never changes status; it can still get a comment. Never pick a transition the ticket's workflow doesn't offer.
 4. **State only what the PR shows.** A comment names the PR, its event, the branch, and what the PR says it changes. No claims about testing, deploys, or outcomes the PR doesn't state, and no invented figures.
@@ -122,25 +122,29 @@ PR [example-web#28](https://github.com/example-org/example-web/pull/28) opened a
 
 A ticket gets a row when it has a new comment, a status move, or both.
 
-## Step 4: Preview
+### Flags and other people's tickets
 
-Show one numbered table:
+A row is flagged when it comes from a default ticket or `release_keys`, or proposes `done` in an unconfigured repo. The page shows the flag beside the row, and "Approve all unflagged" skips it; the user can still approve the comment alone. A row on a ticket assigned to someone else is queued with `others_ticket: true` and no status move: the user keeps their own PR in scope, but someone else's ticket is theirs to update.
+
+## Step 4: Dry run
+
+With `--dry-run`, queue nothing. Show one numbered table, then Step 5's lists from "No transition" to "Config gaps", then the full text of each proposed comment under its row number, for review only (anything to post comes from the queue page), and stop:
 
 | # | Ticket | Now | Proposed | New PR events | Note |
 |---|---|---|---|---|---|
 | 1 | PROJ-120 Conflicting totals | In Progress | Review | example-api#20 merged into dev | |
 | 2 | PROJ-100 Data pipeline | Blocked | comment only | example-pipeline#29 merged into dev (no key) | flagged: default ticket |
 
-Below it:
+## Step 5: Queue and report
 
-- **Flagged rows** are queued with their flag, which the page shows beside the row; "Approve all unflagged" skips them, and the user can approve the comment alone there. A row is flagged when it comes from a default ticket or `release_keys`, or proposes `done` in an unconfigured repo. A row on a ticket assigned to someone else is queued with `others_ticket: true` and no status move: the user keeps their own PR in scope, but someone else's ticket is theirs to update.
-- **Unlinked PRs by the user**: title, URL, and any `body_keys`. Other people's unlinked PRs are a count only.
-- **Already up to date**: the tickets whose events are all recorded and whose status already matches.
-- **Config gaps**: from `unconfigured_repos`, with an offer to add them through setup.
-- The full text of each proposed comment, under its row number.
+Queue every row in the shared Jira update queue: read `../jira-ticket-flow/references/queue.md` and follow its "Queue" steps 1 to 3, with `source: "pr-sync"`, `moment: "pr"`, the row's flags, and `others_ticket`. Then report once, in place of that file's step 4, without comment text (the page shows it) and without asking for approval:
 
-With `--dry-run`, stop here. Otherwise queue every row in the shared Jira update queue, so the queue page shows it next to the other pending updates. Read `../jira-ticket-flow/references/queue.md` and follow its "Queue" steps, with `source: "pr-sync"`, `moment: "pr"`, the row's flags, and `others_ticket`. Renumber the table's `#` column with the queue numbers it prints, and give the queue page's url. Don't ask for approval: the user decides on the page.
+- a short table: queue number, ticket, status from → to or "comment only", and its flag;
+- **Waiting for you to post**: rows `prepare` reported as `kept_decided`;
+- **No transition**: moves queued as the comment alone, and why ("no transition to Review from Blocked");
+- **Unlinked PRs by the user**: title, URL, and any `body_keys`. Other people's unlinked PRs are a count only;
+- **Skipped**: counts of out-of-scope PRs and of tickets already up to date;
+- **Config gaps**: from `unconfigured_repos`, with an offer to add them through setup;
+- the queue page's url.
 
-## Step 5: Report
-
-Report in a short table: ticket, what was queued (queue number, comment, status from → to), and anything `prepare` kept as already approved. End with one line on what was skipped (out of scope, already recorded, waiting for you to post, unlinked, a move with no transition) and any config fix worth making. What the page finishes is recorded later, through "Waiting and finished rows" in `../jira-ticket-flow/references/queue.md`.
+What the page finishes is recorded later, through "Waiting and finished rows" in `../jira-ticket-flow/references/queue.md`.
