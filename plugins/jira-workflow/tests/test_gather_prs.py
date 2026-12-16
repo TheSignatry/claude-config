@@ -162,6 +162,26 @@ class Login(unittest.TestCase):
         self.assertIn("no answer", str(caught.exception))
 
 
+class GithubSlug(unittest.TestCase):
+    def slug(self, url):
+        answer = subprocess.CompletedProcess([], 0, stdout=url + "\n", stderr="")
+        with mock.patch.object(g.subprocess, "run", return_value=answer):
+            return g.github_slug(Path("repo"))
+
+    def test_remote_forms(self):
+        for url in ("git@github.com:Org/repo.git", "https://github.com/Org/repo.git", "https://github.com/Org/repo",
+                    "ssh://git@github.com/Org/repo.git", "https://someone@github.com/Org/repo.git",
+                    "git@github.com-work:Org/repo.git"):
+            with self.subTest(url=url):
+                self.assertEqual(self.slug(url), "Org/repo")
+
+    def test_other_hosts_give_none(self):
+        for url in ("git@notgithub.com:Org/repo.git", "https://github.com.evil.example/Org/repo",
+                    "git@gitlab.com:Org/repo.git", ""):
+            with self.subTest(url=url):
+                self.assertIsNone(self.slug(url))
+
+
 class FindRepos(unittest.TestCase):
     def found(self, folders, config=CONFIG):
         """find_repos over a throwaway repos folder; folders maps a name to (slug, .git is a folder)."""

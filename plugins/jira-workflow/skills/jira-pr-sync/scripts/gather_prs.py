@@ -45,7 +45,8 @@ def github_slug(repo_dir):
         )
     except subprocess.TimeoutExpired:
         return None
-    match = re.search(r"github\.com[:/](.+?)(?:\.git)?$", result.stdout.strip())
+    # The host is github.com itself or an SSH alias of it (github.com-work), never a longer host name.
+    match = re.search(r"(?:^|[@/])github\.com(?:-[^:/]+)?[:/](.+?)(?:\.git)?$", result.stdout.strip())
     return match.group(1) if match else None
 
 
