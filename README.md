@@ -114,8 +114,7 @@ with the version in `.claude-plugin/plugin.json`, and one
   folder-structure standard above: frontmatter must not nest `version`/
   `release_date` (or anything else) under a `metadata:` block, `_exclude/CHANGELOG.md`
   must exist and be non-empty, and no changelog/revision-history section may
-  remain inline in `SKILL.md`. Each plugin under `plugins/` gets the same IT15
-  scan and the test-fixture name check, under its own `plugins/{name}` line.
+  remain inline in `SKILL.md`. Plugins: see "Plugins" above.
 - **`skills/skill_budget_audit.py`** — advisory only (never blocks a build,
   unlike lint): estimates how much of a skill's content loads into Claude's
   context and flags ways to reduce it — a `SKILL.md` body that's an outlier
