@@ -73,6 +73,10 @@ come first because the judgment checks below consume their output:
   in the same session — the boundary is the task, not the session. See
   `signatry-brand-core` v1.1 or `signatry-pptx-brand` v2.5 for examples of
   a single entry covering a whole trim/cleanup pass, not a blow-by-blow.
+- A plugin under `plugins/` follows the same rule as one unit: its
+  `.claude-plugin/plugin.json` version and every SKILL.md `version` and
+  `release_date` move together, with one `_exclude/CHANGELOG.md` at the
+  plugin root (its `tests/test_versions.py` checks they agree).
 - "Development note" / provenance-style prose in a `SKILL.md` body (e.g.
   "confirmed with Ben, July 2026") can usually move to that skill's
   `CHANGELOG.md`, provided the operational fact stays put and the edit

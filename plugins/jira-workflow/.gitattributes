@@ -1,3 +1,4 @@
 # Left out of the upload zip that git archive builds (see README.md, "Build and upload").
 /tests export-ignore
 /.gitattributes export-ignore
+/_exclude export-ignore

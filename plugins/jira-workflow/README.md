@@ -20,7 +20,7 @@ Claude Code with the Atlassian and claude-artifacts connectors, the GitHub CLI (
 
 ## Build and upload
 
-Build the upload zip from a commit, never from the folder: `git archive` takes only tracked files, so caches and editor files stay out, and `.gitattributes` leaves out `tests/`. From the repo root, on the commit to ship:
+Build the upload zip from a commit, never from the folder: `git archive` takes only tracked files, so caches and editor files stay out, and `.gitattributes` leaves out `tests/` and `_exclude/`. From the repo root, on the commit to ship:
 
 ```bash
 version=$(python3 -c "import json; print(json.load(open('plugins/jira-workflow/.claude-plugin/plugin.json'))['version'])")
@@ -28,13 +28,13 @@ git archive --format=zip -o "jira-workflow-$version.zip" HEAD:plugins/jira-workf
 zipinfo -1 "jira-workflow-$version.zip"
 ```
 
-Check the listing before uploading: `.claude-plugin/plugin.json` at the top, then `hooks/`, `rules/`, `skills/`, and this README, with no `tests/`. An Owner uploads the zip in claude.ai Organization settings. Run `claude plugin validate plugins/jira-workflow` first.
+Check the listing before uploading: `.claude-plugin/plugin.json` at the top, then `hooks/`, `rules/`, `skills/`, and this README, with no `tests/` or `_exclude/`. An Owner uploads the zip in claude.ai Organization settings. Run `claude plugin validate plugins/jira-workflow` first.
 
-On the first upload, check that it accepts the `argument-hint` key both SKILL.md files use (if it doesn't, move that text into the skill body), and that a new Claude Code session gets the Jira rules from the hook.
+On the first upload, check that it accepts the `argument-hint`, `version`, and `release_date` keys both SKILL.md files use (if it rejects `argument-hint`, move that text into the skill body), and that a new Claude Code session gets the Jira rules from the hook.
 
 ## Updating
 
-Raise `version` in `.claude-plugin/plugin.json`, commit, build the zip as above, and have an Owner upload it over the old one. Each person's settings, queue, and queue page live outside the plugin (`~/.claude/state/jira-ticket-flow/` and the queue page's own database in their claude.ai account), so an update keeps them. A new version that changes the page's code or declaration reaches each person the next time Claude queues for them: `prepare` sees the page was built from other code, and Claude declares and publishes it again. A rollback reaches them the same way. After an update or a rollback, tell people to restart any open Claude Code sessions: a session started on the other version can keep running it, and the two versions then republish the queue page in turn each time they queue, so open page tabs keep asking to be reloaded.
+Raise `version` in `.claude-plugin/plugin.json` and in both SKILL.md files, set `release_date` in both to the release date, and add an entry at the top of `_exclude/CHANGELOG.md` (newest first, one `## {version} — {date}` heading per release; it stays out of the zip). `tests/test_versions.py` checks that they agree. Then commit, build the zip as above, and have an Owner upload it over the old one. Each person's settings, queue, and queue page live outside the plugin (`~/.claude/state/jira-ticket-flow/` and the queue page's own database in their claude.ai account), so an update keeps them. A new version that changes the page's code or declaration reaches each person the next time Claude queues for them: `prepare` sees the page was built from other code, and Claude declares and publishes it again. A rollback reaches them the same way. After an update or a rollback, tell people to restart any open Claude Code sessions: a session started on the other version can keep running it, and the two versions then republish the queue page in turn each time they queue, so open page tabs keep asking to be reloaded.
 
 Every uploaded version is kept, and members get the one marked Current: to roll back, mark the previous version Current. A file can't be removed from past versions without deleting the plugin and adding it again, so check the zip listing before every upload.
 

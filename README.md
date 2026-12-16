@@ -87,7 +87,10 @@ the only safety net for that state.
 Claude Code plugins. They sit outside `skills/`, so the skill tooling below
 doesn't audit or package them. `lint_skills.py` and `final_qa.py` do run the
 IT15 Restricted-data scan and the test-fixture name check over each plugin, and
-`final_qa.py` runs each plugin's `tests/`.
+`final_qa.py` runs each plugin's `tests/`. Plugins follow the same version
+convention as skills: flat `version` and `release_date` in each SKILL.md, moving
+with the version in `.claude-plugin/plugin.json`, and one
+`_exclude/CHANGELOG.md` at the plugin root.
 
 - [`plugins/jira-workflow/`](plugins/jira-workflow/): two Claude Code skills that
   draft Jira ticket updates into a review queue for a person to approve. Its

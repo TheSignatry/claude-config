@@ -1,6 +1,8 @@
 ---
 name: jira-pr-sync
 description: "Bring Jira tickets up to date with recent GitHub pull requests. Finds PRs opened, merged, or closed in the user's repos (default: last 14 days), matches each to its ticket by the key in the PR title or branch, and drafts a short comment per new PR event plus a forward status move, queued on the Jira update queue page, where the user decides and finishes each row: they post comments by hand, and the page checks each post and makes the status move. Claude writes nothing to Jira and asks for no approval in chat. Safe to re-run: events already noted on a ticket are skipped. Use when the user asks to update, sync, or catch up Jira with their PRs, says their tickets are stale or behind, asks which tickets need a status change after a merge or release, or wants PR links posted to tickets, even if they don't say 'sync'."
+version: "0.1.0"
+release_date: "2026-12-14"
 argument-hint: "[--since YYYY-MM-DD | --days N] [--all] [--dry-run] [REPO ...]"
 ---
 

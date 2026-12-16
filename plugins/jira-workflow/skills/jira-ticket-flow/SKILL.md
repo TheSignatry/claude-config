@@ -1,6 +1,8 @@
 ---
 name: jira-ticket-flow
 description: "Keep a Jira ticket in step with the work on it. Drafts the update for each moment (work started at the first commit on a ticket branch, plan agreed, a progress milestone, a question for a teammate, a team-facing decision, scope split, blocked, done) and queues it on the user's Jira update queue page, where they decide and finish every row: they post comments by hand, and the page checks each post and makes the status move, field edits, or new ticket. Claude never asks for approval in chat. Also reports what is waiting or finished in the queue and runs the drift check across Jira, GitHub, and plan notes. Use when one of those moments happens, without being asked; also when the user asks where a ticket or project stands or what is waiting in the Jira queue, wants a question or decision put on a ticket, or asks to set up the Jira workflow. PR events go through /jira-workflow:jira-pr-sync."
+version: "0.1.0"
+release_date: "2026-12-14"
 argument-hint: "setup | start | plan | progress | question | decision | split | blocked | done | status [TICKET] | waiting"
 ---
 
