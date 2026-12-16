@@ -54,12 +54,24 @@ SEVERITY_WARNING = "WARNING"
 SEVERITY_CRITICAL = "CRITICAL"  # restricted-data findings (IT15)
 
 TEXT_EXTS = {".md", ".py", ".json", ".txt", ".yaml", ".yml", ".js", ".ts", ".sh", ".svg"}
+# A skill's state/ directory is one person's runtime data, never shippable: the
+# acos-aboutme profile is a full org chart with real staff, VIP and partner
+# names and email addresses, and acos-email-sort's ledger and summaries carry
+# external sender addresses and live mailbox message IDs. Before this rule,
+# acos-aboutme-0.4.zip and acos-email-sort-0.5.zip shipped 108 unique addresses
+# between them, and a zip is exactly what gets uploaded for org-wide deployment.
+#
+# Keep the empty directory itself, so a fresh install has the folder but no
+# data — which is also what makes enrollment fire, since every acos skill
+# detects "not enrolled yet" by the absence of its state file.
+#
+# Deliberately generic rather than acos-specific: contact-research also creates
+# a runtime state/ (scripts/init_run.py --run-dir state/) holding donor records.
 # The only file allowed to live in a skill's state/ directory in the repo.
-# Kept in sync with package_skill.py's STATE_KEEP_FILES.
 STATE_KEEP_FILES = {".gitkeep"}
-# Files package_skill.py never ships: a local .env or .env.* file, and state/ data. The
-# Restricted-data scan skips one only when git also ignores it, so it is never committed either.
-# Kept in sync with package_skill.py's EXCLUDE_FILE_NAMES, EXCLUDE_FILE_PREFIXES, and state/ rule.
+# Files never shipped (never_shipped(), which package_skill.py also uses): a local .env or
+# .env.* file, and state/ data. The Restricted-data scan skips one only when git also
+# ignores it, so it is never committed either.
 LOCAL_ENV_NAMES = {".env"}
 LOCAL_ENV_PREFIXES = (".env.",)
 
@@ -336,7 +348,7 @@ def check_no_shipped_state(skill_dir):
     leaving gitignored working data alone.
 
     Packaging is protected separately and unconditionally by
-    package_skill.py's STATE_KEEP_FILES rule, which excludes state/ from the
+    never_shipped(), which package_skill.py uses to exclude state/ from the
     zip whether or not git is involved. This check is the second layer.
 
     Degrades to a warning if git is unavailable, rather than guessing."""
