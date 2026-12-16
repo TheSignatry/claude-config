@@ -20,7 +20,7 @@ Make each Jira ticket say what its pull requests have done: a comment for every 
 /jira-workflow:jira-pr-sync                         # last 14 days, every repo, my tickets and my PRs
 /jira-workflow:jira-pr-sync --days 30               # wider window
 /jira-workflow:jira-pr-sync --since 2026-11-01
-/jira-workflow:jira-pr-sync example-api example-web  # only these repos (directory names under repos_root)
+/jira-workflow:jira-pr-sync example-api example-web  # only these repos (folder or repo names)
 /jira-workflow:jira-pr-sync --all                   # also show other people's PRs on other people's tickets
 /jira-workflow:jira-pr-sync --dry-run               # preview only; queue nothing
 ```

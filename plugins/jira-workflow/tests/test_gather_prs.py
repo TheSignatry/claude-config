@@ -91,7 +91,8 @@ class FirstParagraph(unittest.TestCase):
 class Main(unittest.TestCase):
     """The whole run, with gh answered from canned listings."""
 
-    def run_main(self, listings, commits=()):
+    def run_main(self, listings, commits=(), repo_args=(), names=None):
+        names = names or {"example-api": "example-api"}
         def fake_gh(*args):
             if args[:2] == ("api", "user"):
                 return "me\n"
@@ -103,9 +104,9 @@ class Main(unittest.TestCase):
 
         out = io.StringIO()
         with mock.patch.object(g, "load_settings", return_value=CONFIG), \
-                mock.patch.object(g, "find_repos", return_value=[("example-api", "example-org/example-api")]), \
+                mock.patch.object(g, "find_repos", return_value=([("example-api", "example-org/example-api")], names)), \
                 mock.patch.object(g, "run_gh", side_effect=fake_gh), \
-                mock.patch.object(sys, "argv", ["gather_prs.py", "--since", "2026-12-01"]), \
+                mock.patch.object(sys, "argv", ["gather_prs.py", "--since", "2026-12-01", *repo_args]), \
                 redirect_stdout(out):
             g.main()
         return json.loads(out.getvalue())
@@ -137,6 +138,17 @@ class Main(unittest.TestCase):
         result = self.run_main({"open": [pr()]})
         self.assertEqual(result["open_prs_by_key"], {"PROJ-12": [pr()["url"]]})
 
+    def test_a_repo_named_by_its_worktree_folder_stays_in_scope(self):
+        names = {"example-api": "example-api", "example-api-pr12": "example-api"}
+        result = self.run_main({"all": [pr()]}, repo_args=["Example-API-PR12"], names=names)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual([row["number"] for row in result["pull_requests"]], [pr()["number"]])
+
+    def test_an_unknown_repo_name_is_an_error_and_lists_nothing(self):
+        result = self.run_main({"all": [pr()]}, repo_args=["nowhere"])
+        self.assertEqual([e["repo"] for e in result["errors"]], ["nowhere"])
+        self.assertEqual(result["pull_requests"], [])
+
 
 class Login(unittest.TestCase):
     def test_a_failed_first_call_is_named_as_it_happened(self):
@@ -151,6 +163,44 @@ class Login(unittest.TestCase):
 
 
 class FindRepos(unittest.TestCase):
+    def found(self, folders, config=CONFIG):
+        """find_repos over a throwaway repos folder; folders maps a name to (slug, .git is a folder)."""
+        with tempfile.TemporaryDirectory() as root:
+            for name, (_, full_clone) in folders.items():
+                (Path(root) / name).mkdir()
+                git = Path(root) / name / ".git"
+                git.mkdir() if full_clone else git.write_text("gitdir: elsewhere\n")
+            slugs = {name: slug for name, (slug, _) in folders.items()}
+            with mock.patch.object(g, "github_slug", side_effect=lambda d: slugs[d.name]):
+                return g.find_repos(dict(config, repos_root=root))
+
+    def test_a_worktree_and_a_second_clone_count_once(self):
+        repos, names = self.found({
+            "example-api": ("example-org/example-api", True),
+            "example-api-pr12": ("example-org/example-api", False),
+            "api-copy": ("Example-Org/Example-API", True),
+            "elsewhere": ("other-org/elsewhere", True),
+        })
+        self.assertEqual(repos, [("example-api", "example-org/example-api")])
+        self.assertEqual(names, {"example-api": "example-api", "example-api-pr12": "example-api",
+                                 "api-copy": "example-api"})
+
+    def test_the_folder_named_in_settings_is_kept(self):
+        repos, _ = self.found({"a-clone": ("example-org/example-api", True),
+                               "example-api": ("example-org/example-api", False)})
+        self.assertEqual(repos, [("example-api", "example-org/example-api")])
+
+    def test_a_full_clone_beats_a_worktree_then_the_first_name_wins(self):
+        unnamed = dict(CONFIG, repos={})
+        repos, _ = self.found({"a-worktree": ("example-org/web", False), "b-clone": ("example-org/web", True)}, unnamed)
+        self.assertEqual(repos, [("b-clone", "example-org/web")])
+        repos, _ = self.found({"a-clone": ("example-org/web", True), "b-clone": ("example-org/web", True)}, unnamed)
+        self.assertEqual(repos, [("a-clone", "example-org/web")])
+
+    def test_the_repo_name_finds_a_folder_named_otherwise(self):
+        _, names = self.found({"api-main": ("example-org/example-api", True)}, dict(CONFIG, repos={}))
+        self.assertEqual(names, {"example-api": "api-main", "api-main": "api-main"})
+
     def test_a_missing_repos_folder_raises_a_settings_error(self):
         with tempfile.TemporaryDirectory() as folder:
             config = dict(CONFIG, repos_root=str(Path(folder) / "gone"))

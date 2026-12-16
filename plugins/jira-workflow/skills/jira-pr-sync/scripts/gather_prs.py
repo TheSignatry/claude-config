@@ -50,20 +50,32 @@ def github_slug(repo_dir):
 
 
 def find_repos(config):
-    """Every git repo under repos_root whose origin is owned by github_owner."""
+    """One folder per GitHub repo owned by github_owner under repos_root, and the names each answers to.
+
+    A worktree or second clone of a repo is skipped, so its PRs are listed once. The folder kept is
+    the one named in settings repos, else a full clone (its .git is a folder), else the first by name.
+    Returns the kept (folder, slug) pairs and a map from each lowercase folder name and repo name
+    to the kept folder, for REPO arguments."""
     root = Path(config["repos_root"])
     if not root.is_dir():
         raise SettingsError(f"'repos_root' {root} is not a folder; "
                             "fix it with /jira-workflow:jira-ticket-flow setup")
     owner = config["github_owner"].lower() + "/"
-    repos = []
+    clones = {}
     for repo_dir in sorted(root.iterdir()):
         if not (repo_dir / ".git").exists():
             continue
         slug = github_slug(repo_dir)
         if slug and slug.lower().startswith(owner):
-            repos.append((repo_dir.name, slug))
-    return repos
+            clones.setdefault(slug.lower(), []).append((repo_dir, slug))
+    repos, repo_names, folder_names = [], {}, {}
+    for found in clones.values():
+        kept, slug = min(found, key=lambda clone: (clone[0].name not in config["repos"],
+                                                   not (clone[0] / ".git").is_dir()))
+        repos.append((kept.name, slug))
+        repo_names[slug.rsplit("/", 1)[-1].lower()] = kept.name
+        folder_names.update({repo_dir.name.lower(): kept.name for repo_dir, _ in found})
+    return sorted(repos), {**repo_names, **folder_names}  # a folder's own name wins over another repo's name
 
 
 def list_prs(slug, fields, *extra):
@@ -126,7 +138,7 @@ def window_start(args, config):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("repos", nargs="*", help="limit to these repo directory names")
+    parser.add_argument("repos", nargs="*", help="limit to these repos, by folder or repo name")
     window = parser.add_mutually_exclusive_group()
     window.add_argument("--since", type=datetime.date.fromisoformat, help="YYYY-MM-DD")
     window.add_argument("--days", type=int)
@@ -142,17 +154,16 @@ def main():
         sys.exit(f"gh api user failed (is gh signed in?): {error}")
 
     try:
-        repos = find_repos(config)
+        repos, names = find_repos(config)
     except SettingsError as error:
         exit_with(error)
-    only = {name.lower() for name in args.repos}
-    known = {name.lower() for name, _ in repos}
+    only = {names[name.lower()] for name in args.repos if name.lower() in names}
     errors = [{"repo": name, "error": "no repo by that name owned by github_owner under repos_root"}
-              for name in args.repos if name.lower() not in known]
+              for name in args.repos if name.lower() not in names]
     warnings, pull_requests, open_prs_by_key, unconfigured, settings_by_repo = [], [], {}, {}, {}
 
     with ThreadPoolExecutor(max_workers=8) as pool:  # each gh call is a network round trip
-        futures = [pool.submit(repo_listings, slug, not only or name.lower() in only, since) for name, slug in repos]
+        futures = [pool.submit(repo_listings, slug, not args.repos or name in only, since) for name, slug in repos]
 
     for (name, slug), future in zip(repos, futures):
         repo_config = config["repos"].get(name)
