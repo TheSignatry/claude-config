@@ -695,7 +695,7 @@ def discover_plugins(skills_root):
 
 
 def lint_plugin(plugin_dir, skills_root):
-    """The Restricted-data scan (IT15) of every text file in a plugin, and the
+    """The Restricted-data scan (IT15) of every UTF-8 file in a plugin, and the
     fixture-name check on its tests/, with the profile from skills_root."""
     issues = scan_files(plugin_dir, prefix="plugins/")
     issues.extend(check_fixture_names(plugin_dir, skills_root / "acos-aboutme" / "state" / "profile.json"))

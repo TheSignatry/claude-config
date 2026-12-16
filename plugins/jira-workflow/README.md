@@ -16,7 +16,7 @@ Each person's settings live in `~/.claude/state/jira-ticket-flow/settings.json`,
 
 ## Requirements
 
-Claude Code with the Atlassian and claude-artifacts connectors, the GitHub CLI (`gh`) signed in, and Python 3. The queue lives in the review page's database, so without claude-artifacts nothing can be queued: Claude gives each update as a change to make in Jira by hand. Without `git` and `gh` on the PATH, the session-start hook stays silent: no rules and no setup offer.
+Claude Code with the Atlassian and claude-artifacts connectors, the GitHub CLI (`gh`) signed in, and Python 3. The queue lives in the review page's database, so without claude-artifacts nothing can be queued: Claude gives each update as a change to make in Jira by hand. Without `git` and `gh` on the PATH, the session-start hook stays silent: no rules and no setup offer. The queue page's declaration includes the connector's `executeWrite`, which can make any non-destructive Atlassian write; the page uses it only for `createJiraIssueLink`, to make a new ticket's links, and `tests/test_jira_queue.py` checks that.
 
 ## Build and upload
 
