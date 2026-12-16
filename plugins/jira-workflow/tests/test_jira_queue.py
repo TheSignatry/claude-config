@@ -502,6 +502,59 @@ class Settings(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertRefused(dict(self.raw(), notes_dir=value), "'notes_dir'")
 
+    def test_jira_site_must_be_a_bare_host(self):
+        for value in ("https://example.atlassian.net", "example.atlassian.net/", "example atlassian.net", " example.atlassian.net"):
+            with self.subTest(value=value):
+                self.assertRefused(dict(self.raw(), jira_site=value), "'jira_site'")
+
+    def test_project_keys_must_be_capitals_and_digits(self):
+        for key in ("proj", "P-1", "1PROJ", "PR OJ", "PROJ\n"):
+            with self.subTest(key=key):
+                data = self.raw()
+                data["projects"][key] = data["projects"].pop("PROJ")
+                self.assertRefused(data, f"project {key}: the key")
+
+    def test_connector_when_given_must_be_a_name(self):
+        for value in ("", "  ", None, 3):
+            with self.subTest(value=value):
+                self.assertRefused(dict(self.raw(), connector=value), "'connector'")
+        self.assertEqual(settings.check(dict(self.raw(), connector="Jira (Work)"))["connector"], "Jira (Work)")
+
+    def test_release_branch_when_given_must_be_a_name(self):
+        for value in ("", None, 3):
+            with self.subTest(value=value):
+                data = self.raw()
+                data["repos"]["example-api"]["release_branch"] = value
+                self.assertRefused(data, "repo example-api: 'release_branch'")
+
+    def test_default_ticket_must_be_a_ticket_key_in_any_project(self):
+        for value in ("", "PROJ", "proj-1", "PROJ-1\n", 100):
+            with self.subTest(value=value):
+                data = self.raw()
+                data["repos"]["example-api"]["default_ticket"] = value
+                self.assertRefused(data, "repo example-api: 'default_ticket'")
+        data = self.raw()
+        data["repos"]["example-api"]["default_ticket"] = "OPS-12"  # comment-only rows may name a project outside the settings
+        self.assertEqual(settings.check(data)["repos"]["example-api"]["default_ticket"], "OPS-12")
+        data["repos"]["example-api"]["default_ticket"] = None  # none, as leaving it out
+        settings.check(data)
+
+    def test_optional_keys_can_be_left_out(self):
+        data = self.raw()
+        data.pop("connector", None)
+        for repo in data["repos"].values():
+            repo.pop("release_branch", None)
+            repo.pop("default_ticket", None)
+        settings.check(data)
+
+    def test_a_saved_file_with_a_bad_value_does_not_load(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            path.write_text(json.dumps(dict(self.raw(), jira_site="https://example.atlassian.net")), encoding="utf-8")
+            with self.assertRaises(settings.SettingsError) as caught:
+                settings.load(path)
+        self.assertIn("'jira_site'", str(caught.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

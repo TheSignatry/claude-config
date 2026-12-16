@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import NoReturn
@@ -23,6 +24,8 @@ DECLINED = SETTINGS.with_name("setup-declined")  # the session-start hook skips 
 DEFAULTS = {"default_days": 14, "connector": "Atlassian MCP"}
 REQUIRED_TEXT = ("name", "repos_root", "jira_site", "github_owner")
 ROLES = ("in_progress", "review", "done")
+PROJECT_KEY = re.compile(r"[A-Z][A-Z0-9]*")  # as jira_queue.TICKET_KEY and the page expect
+TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]*-\d+")
 
 
 class SettingsError(Exception):
@@ -40,10 +43,17 @@ def check(settings: object) -> dict:
     for key in REQUIRED_TEXT:
         if not _text(settings.get(key)):
             raise SettingsError(f"'{key}' is missing or empty")
+    site = settings["jira_site"]  # saved as given, so stray spaces would reach every link
+    if "://" in site or "/" in site or any(c.isspace() for c in site):
+        raise SettingsError("'jira_site' must be the bare host name, such as example.atlassian.net")
+    if "connector" in settings and not _text(settings["connector"]):
+        raise SettingsError("'connector' must be the Atlassian connector's name; leave it out for \"Atlassian MCP\"")
     projects = settings.get("projects")
     if not isinstance(projects, dict) or not projects:
         raise SettingsError("'projects' needs at least one Jira project")
     for key, project in projects.items():
+        if not PROJECT_KEY.fullmatch(key):
+            raise SettingsError(f"project {key}: the key must be capital letters and digits, such as PROJ")
         flow = project.get("flow") if isinstance(project, dict) else None
         if not (isinstance(flow, list) and flow and all(_text(s) for s in flow)):
             raise SettingsError(f"project {key}: 'flow' must be a non-empty list of status names")
@@ -59,6 +69,11 @@ def check(settings: object) -> dict:
             raise SettingsError(f"repo {name}: 'dev_branch' is missing or empty")
         if "labels" in repo and not (isinstance(repo["labels"], list) and all(_text(x) for x in repo["labels"])):
             raise SettingsError(f"repo {name}: 'labels' must be a list of label names")
+        if "release_branch" in repo and not _text(repo["release_branch"]):
+            raise SettingsError(f"repo {name}: 'release_branch' must be a branch name; leave it out for main")
+        ticket = repo.get("default_ticket")  # null means none, as leaving it out does
+        if ticket is not None and not (isinstance(ticket, str) and TICKET_KEY.fullmatch(ticket)):
+            raise SettingsError(f"repo {name}: 'default_ticket' must be a ticket key, such as PROJ-100")
         filled[name] = {"release_branch": "main", **repo}
     days = settings.get("default_days", DEFAULTS["default_days"])
     if not (isinstance(days, int) and not isinstance(days, bool) and days > 0):
