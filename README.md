@@ -82,6 +82,20 @@ sibling-folder requirement, enrollment, the three layers that keep personal
 state out of the repo and the zip, and the snapshot/restore workflow that is
 the only safety net for that state.
 
+### Plugins (`plugins/`)
+
+Claude Code plugins. They sit outside `skills/`, so the skill tooling below
+doesn't audit or package them. `lint_skills.py` and `final_qa.py` do run the
+IT15 Restricted-data scan and the test-fixture name check over each plugin, and
+`final_qa.py` runs each plugin's `tests/`. Plugins follow the same version
+convention as skills: flat `version` and `release_date` in each SKILL.md, moving
+with the version in `.claude-plugin/plugin.json`, and one
+`_exclude/CHANGELOG.md` at the plugin root.
+
+- [`plugins/jira-workflow/`](plugins/jira-workflow/): two Claude Code skills that
+  draft Jira ticket updates into a review queue for a person to approve. Its
+  README covers setup, building the upload zip, updating, and uninstalling.
+
 ### Skill tooling
 
 - **`schemas/skill-schema.json`** — the JSON Schema every skill's SKILL.md
@@ -93,12 +107,14 @@ the only safety net for that state.
   `description`, `version`, `release_date`), description trigger-language
   quality, relative markdown link integrity, and an IT15 Restricted-data scan
   (SSNs, payment card numbers, bank/account numbers, credentials/keys) across
-  every text file in the skill. Any Restricted-data finding hard-fails the
+  every UTF-8 file in the skill, whatever its suffix (binaries are skipped,
+  as are local files git ignores that never ship, such as a `.env` or
+  `state/` data). Any Restricted-data finding hard-fails the
   build; matched values are always masked in the output. Also enforces the
   folder-structure standard above: frontmatter must not nest `version`/
   `release_date` (or anything else) under a `metadata:` block, `_exclude/CHANGELOG.md`
   must exist and be non-empty, and no changelog/revision-history section may
-  remain inline in `SKILL.md`.
+  remain inline in `SKILL.md`. Plugins: see "Plugins" above.
 - **`skills/skill_budget_audit.py`** — advisory only (never blocks a build,
   unlike lint): estimates how much of a skill's content loads into Claude's
   context and flags ways to reduce it — a `SKILL.md` body that's an outlier

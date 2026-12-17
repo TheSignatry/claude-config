@@ -1,0 +1,100 @@
+/* VOICE: a clinical work list in The Signatry's colours; every draft shown verbatim, nothing summarized away.
+   IDEA: a change review board, each request numbered for sign-off, under The Signatry wordmark.
+   PICTURE: the queue itself, large hanging Lora numbers down the left edge.
+   COLOUR and TYPE: brand-core palette: white or Midnight ground, Ice fills, Legacy (Glacier at night) for actions
+   and numbers, Dusk only on the to-post count, Jubilee for flags; Lora Regular headlines, Mulish text.
+   LAYOUT: logo and modest title, counts strip, cards in one column, closed log as a table.
+   MOTION: short and quiet, never in the way of a click: cards rise in, boxes open, counts pulse; all off under reduced motion. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#17242a);--ink:light-dark(#17242a,#def2f1);--mute:light-dark(#455055,#a2a7aa);--plane:light-dark(#def2f1,#455055);--line:light-dark(#d1d3d4,#747c7f);--field:#747c7f;--go:light-dark(#2b7a78,#3aafa9);--on-go:light-dark(#ffffff,#17242a);--accent:light-dark(#2b7a78,#3aafa9);--hot:#d77900;--warn:light-dark(#8a1e41,#fe929d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Mulish,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+.brand{margin:0 0 28px}
+.logo{display:block;height:44px;width:auto}
+.logo-dark{display:none}
+:root[data-theme=dark] .logo-light{display:none}:root[data-theme=dark] .logo-dark{display:block}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .logo-light{display:none}:root:not([data-theme=light]) .logo-dark{display:block}}
+h1,h2,h3{font-family:Lora,Georgia,serif;font-weight:400}
+h1{font-size:clamp(32px,5vw,44px);line-height:1.1;margin:0 0 8px;text-wrap:balance}
+h2{font-size:24px;line-height:1.2;margin:44px 0 12px}
+.sub{color:var(--mute);margin:0 0 24px;max-width:80ch}
+.counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--plane)}
+.counts .tile{display:block;min-height:0;padding:14px 20px;border:0;border-radius:0;background:transparent;color:var(--ink);font:400 16px/1.4 Mulish,system-ui,sans-serif;text-align:left;cursor:pointer;transition:background-color .2s ease}
+.counts .tile:hover{background:light-dark(#c9ebe9,#516066)}
+.counts b{display:block;font-size:32px;font-weight:700;line-height:1.1;transform-origin:left center}
+.counts .hot,.counts .hot:hover{background:var(--hot);color:#17242a}
+.item{position:relative;display:grid;grid-template-columns:72px minmax(0,1fr);gap:16px;padding:22px 0;border-top:1px solid var(--line)}
+.item.busy::before{content:"";position:absolute;top:-1px;left:0;height:2px;width:30%;background:var(--accent);animation:sweep 1.1s ease-in-out infinite}
+.working{margin:10px 0 0;color:var(--accent);font-weight:600}
+.num{font:400 40px/1 Lora,Georgia,serif;text-align:right;font-variant-numeric:lining-nums;color:var(--accent)}
+.item h3{font-size:21px;line-height:1.3;margin:0}
+.meta{color:var(--mute);font-size:14px;margin:4px 0 10px}
+.move{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
+.move span,.move b{background:var(--plane);padding:4px 10px;white-space:nowrap}
+.move b{font-weight:700}
+.move .arrow{background:none;padding:0}
+.comment{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--plane);padding:14px 16px;margin:8px 0;max-width:80ch}
+.fields{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:8px 0}
+.fields dt{color:var(--mute)}.fields dd{margin:0;overflow-wrap:anywhere}
+.fields .links{margin:0;padding-left:18px}
+.text{white-space:pre-wrap;overflow-wrap:anywhere}
+.chips{display:inline-flex;flex-wrap:wrap;gap:6px;vertical-align:middle}
+.chip{background:var(--plane);padding:1px 10px;border-radius:999px;font-size:14px;font-weight:600}
+.edits{margin:8px 0;max-width:80ch}.edit{margin:6px 0}
+.compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:6px 0 10px}
+.compare .label{margin:0 0 4px;color:var(--mute);font-size:14px;font-weight:600}
+.compare .text{background:var(--plane);padding:10px 12px;font-size:15px}
+.compare .was{background:transparent;border:1px dashed var(--line);color:var(--mute)}
+.flags{margin:10px 0;padding:10px 14px;border-left:4px solid var(--warn);background:light-dark(#fbeef1,#2a2226);color:var(--warn);max-width:80ch}
+.flags .label{margin:0;font-weight:700}.flags ul{margin:4px 0 0;padding-left:20px}
+.flagged .num{color:var(--warn)}
+.empty{padding:24px;background:var(--plane)}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute)}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+button,.linkbtn{font:600 15px/1 Mulish,system-ui,sans-serif;min-height:44px;padding:0 18px;border:1px solid var(--ink);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer;transition:background-color .15s ease,border-color .15s ease,transform .1s ease}
+.linkbtn{display:inline-flex;align-items:center;text-decoration:none;border-color:var(--accent);color:var(--accent)}
+button:hover:not(:disabled),.linkbtn:hover{background:var(--plane)}
+button:active:not(:disabled),.linkbtn:active{transform:translateY(1px)}
+button.go{background:var(--go);border-color:var(--go);color:var(--on-go)}
+button.go:hover:not(:disabled){background:light-dark(#236462,#4cc3bd)}
+button.copied{animation:pop .3s ease-out}
+button.quiet{border-color:transparent;background:transparent;color:var(--mute)}
+button:disabled{opacity:.5;cursor:wait}
+button:focus-visible,textarea:focus-visible,.linkbtn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.editor label{display:block;font-weight:600;margin-top:12px}
+.editor textarea{display:block;width:100%;max-width:80ch;margin-top:6px;font:16px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;padding:12px;background:var(--bg);color:var(--ink);border:1px solid var(--field);border-radius:4px}
+.hint{color:var(--mute);font-size:14px;max-width:80ch;margin:6px 0 0}
+.decided{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:10px;padding:8px 8px 8px 14px;background:var(--plane);max-width:80ch}
+.decided span{flex:1 1 240px}
+.decided.stale{color:var(--warn);background:var(--bg);border:1px solid var(--warn)}
+.decided pre.edited{flex:1 1 100%;margin:0 8px 0 0;background:var(--bg)}
+.item.done .num{color:var(--mute)}
+.err{color:var(--warn);margin:8px 0 0;max-width:80ch}
+.confirm{margin-top:12px;padding:12px 16px;border:2px solid var(--accent);border-radius:4px;max-width:80ch}
+.confirm p{margin:0;font-weight:700}.confirm ul{margin:6px 0 0;padding-left:20px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:16px 0 0}
+.bar p{margin:0;color:var(--mute);flex:1 1 280px}
+.notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:14px 0 0;padding:6px 8px 6px 16px;border-left:4px solid var(--accent);background:var(--plane)}
+.notice span{flex:1 1 260px;font-weight:600}
+.notice a{font-weight:600}
+@media(max-width:600px){.item{grid-template-columns:44px minmax(0,1fr);gap:10px}.num{font-size:28px}.logo{height:36px}
+  .counts .tile{padding:10px 10px;font-size:14px}.counts b{font-size:24px}}
+.only{display:block;margin:10px 0 0;font-size:15px}
+.only input{width:18px;height:18px;vertical-align:-3px}
+/* Entrances. enter() in the script sets a negative delay so a repaint continues an animation. */
+.item.enter{animation:rise .45s cubic-bezier(.2,.7,.2,1) both}
+.confirm.enter,.err.enter{animation:open .3s ease-out both}
+tr.enter{animation:glow 2s ease-out both}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes open{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@keyframes glow{from{background:light-dark(#c9ebe9,#2b4a4c)}to{background:transparent}}
+@keyframes pop{from{transform:scale(.94)}to{transform:none}}
+@keyframes sweep{0%{left:0;width:10%}50%{width:40%}100%{left:90%;width:10%}}
+@media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}html{scroll-behavior:auto}}

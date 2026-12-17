@@ -21,10 +21,17 @@ For every immediate subdirectory of skills/ (each a skill package), checks:
      path is expected, not just that it is) — entries missing one, and
      entries that no longer appear anywhere in the skill's text (stale),
      are both flagged.
-  4. A Restricted-data scan (per IT15) of every text file in the skill:
+  4. A Restricted-data scan (per IT15) of every UTF-8 file in the skill,
+     whatever its suffix (images, fonts, and other binaries are skipped,
+     as is a file git ignores that package_skill.py also leaves out, such
+     as a local .env or anything in state/):
      SSNs, payment card numbers, bank/account/routing numbers, and
      credentials/keys/private-key blocks. Any hit hard-fails the build.
      Matched values are never printed in full, only masked.
+
+Plugins under plugins/ (next to skills/) get the Restricted-data scan and
+the test-fixture name check only: they are not skill packages, so the
+frontmatter, link, and changelog checks don't apply.
 
 Usage:
   python3 skills/lint_skills.py [--path skills] [--strict] [--json]
@@ -47,9 +54,26 @@ SEVERITY_WARNING = "WARNING"
 SEVERITY_CRITICAL = "CRITICAL"  # restricted-data findings (IT15)
 
 TEXT_EXTS = {".md", ".py", ".json", ".txt", ".yaml", ".yml", ".js", ".ts", ".sh", ".svg"}
+# A skill's state/ directory is one person's runtime data, never shippable: the
+# acos-aboutme profile is a full org chart with real staff, VIP and partner
+# names and email addresses, and acos-email-sort's ledger and summaries carry
+# external sender addresses and live mailbox message IDs. Before this rule,
+# acos-aboutme-0.4.zip and acos-email-sort-0.5.zip shipped 108 unique addresses
+# between them, and a zip is exactly what gets uploaded for org-wide deployment.
+#
+# Keep the empty directory itself, so a fresh install has the folder but no
+# data — which is also what makes enrollment fire, since every acos skill
+# detects "not enrolled yet" by the absence of its state file.
+#
+# Deliberately generic rather than acos-specific: contact-research also creates
+# a runtime state/ (scripts/init_run.py --run-dir state/) holding donor records.
 # The only file allowed to live in a skill's state/ directory in the repo.
-# Kept in sync with package_skill.py's STATE_KEEP_FILES.
 STATE_KEEP_FILES = {".gitkeep"}
+# Files never shipped (never_shipped(), which package_skill.py also uses): a local .env or
+# .env.* file, and state/ data. The Restricted-data scan skips one only when git also
+# ignores it, so it is never committed either.
+LOCAL_ENV_NAMES = {".env"}
+LOCAL_ENV_PREFIXES = (".env.",)
 
 SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]*:")
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)[^)]*\)")
@@ -324,7 +348,7 @@ def check_no_shipped_state(skill_dir):
     leaving gitignored working data alone.
 
     Packaging is protected separately and unconditionally by
-    package_skill.py's STATE_KEEP_FILES rule, which excludes state/ from the
+    never_shipped(), which package_skill.py uses to exclude state/ from the
     zip whether or not git is involved. This check is the second layer.
 
     Degrades to a warning if git is unavailable, rather than guessing."""
@@ -364,7 +388,7 @@ def check_no_shipped_state(skill_dir):
     )]
 
 
-def check_fixture_names(skill_dir):
+def check_fixture_names(skill_dir, profile=None):
     """No committed test fixture may carry a real person's name.
 
     Test fixtures built from connector data start out with real staff names
@@ -378,8 +402,9 @@ def check_fixture_names(skill_dir):
     per-user state, so this check only has teeth on a machine that has one,
     and it must never turn lint red elsewhere (see check_no_shipped_state).
     tests/ never ships either way -- package_skill.py excludes it. Names are
-    counted, not printed."""
-    profile = skill_dir.parent / "acos-aboutme" / "state" / "profile.json"
+    counted, not printed. A plugin, which doesn't sit beside acos-aboutme,
+    passes the profile's path."""
+    profile = profile or skill_dir.parent / "acos-aboutme" / "state" / "profile.json"
     if not profile.is_file():
         return []
     try:
@@ -627,16 +652,65 @@ def lint_skill(skill_dir, schema, allowlist=None):
                 )
             )
 
-    for file_path in sorted(skill_dir.rglob("*")):
-        if not file_path.is_file() or file_path.suffix.lower() not in TEXT_EXTS:
+    issues.extend(scan_files(skill_dir))
+    return issues
+
+
+def scan_files(folder, prefix=""):
+    """The Restricted-data scan (IT15) of every UTF-8 file under folder, as CRITICAL issues
+    naming each file from folder's parent, after prefix. Files that aren't UTF-8 (images,
+    fonts, zips) are skipped, and so are local files that are never committed or shipped."""
+    ignored = git_ignored_files(folder)
+    issues = []
+    for file_path in sorted(folder.rglob("*")):
+        if not file_path.is_file():
+            continue
+        relative = file_path.relative_to(folder)
+        if relative in ignored and never_shipped(relative):
             continue
         try:
             content = file_path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        for path, lineno, rule in scan_restricted_data(file_path.relative_to(skill_dir.parent), content):
-            issues.append((SEVERITY_CRITICAL, f"{path}:{lineno}: {rule}"))
+        for path, lineno, rule in scan_restricted_data(file_path.relative_to(folder.parent), content):
+            issues.append((SEVERITY_CRITICAL, f"{prefix}{path}:{lineno}: {rule}"))
+    return issues
 
+
+def never_shipped(relative):
+    """True for a path package_skill.py leaves out of every zip: a local env file or state/ data."""
+    in_state = "state" in relative.parts[:-1] and relative.name not in STATE_KEEP_FILES
+    return relative.name in LOCAL_ENV_NAMES or relative.name.startswith(LOCAL_ENV_PREFIXES) or in_state
+
+
+def git_ignored_files(folder):
+    """Paths, relative to folder, of the files under it that git ignores. Empty when git is
+    missing or folder isn't in a work tree, so everything is scanned rather than guessed at."""
+    try:
+        proc = subprocess.run(
+            ["git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"],
+            cwd=folder, capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if proc.returncode != 0:
+        return set()
+    return {Path(name) for name in proc.stdout.split("\0") if name}
+
+
+def discover_plugins(skills_root):
+    """The plugin folders in plugins/, the sibling of the skills/ folder being linted."""
+    plugins = skills_root.parent / "plugins"
+    if not plugins.is_dir():
+        return []
+    return sorted(d for d in plugins.iterdir() if d.is_dir() and not d.name.startswith("."))
+
+
+def lint_plugin(plugin_dir, skills_root):
+    """The Restricted-data scan (IT15) of every UTF-8 file in a plugin, and the
+    fixture-name check on its tests/, with the profile from skills_root."""
+    issues = scan_files(plugin_dir, prefix="plugins/")
+    issues.extend(check_fixture_names(plugin_dir, skills_root / "acos-aboutme" / "state" / "profile.json"))
     return issues
 
 
@@ -662,9 +736,10 @@ def main():
     report = {}
     has_error = False
     has_warning = False
-    for skill_dir in skill_dirs:
-        issues = lint_skill(skill_dir, schema, allowlist)
-        report[skill_dir.name] = issues
+    linted = [(d.name, lint_skill(d, schema, allowlist)) for d in skill_dirs]
+    linted += [(f"plugins/{d.name}", lint_plugin(d, root)) for d in discover_plugins(root)]
+    for name, issues in linted:
+        report[name] = issues
         for severity, _ in issues:
             if severity in (SEVERITY_ERROR, SEVERITY_CRITICAL):
                 has_error = True

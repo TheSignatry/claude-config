@@ -31,7 +31,9 @@ come first because the judgment checks below consume their output:
    flags two things no single existing script checks: a skill with
    deferred content but no `skills/deferred_usage.json` entry, and a
    skill whose frontmatter `version`/`release_date` don't match
-   `README.md`'s table. It also runs every skill's `tests/` suite.
+   `README.md`'s table. It also runs every skill's `tests/` suite, and
+   lints and tests each plugin under `plugins/`, as `plugins/{name}` rows
+   of the same table.
    Investigate anything under `BLOCKING` before doing anything else. It
    means an IT15 CRITICAL finding, a schema/changelog-standard ERROR, or
    a failing test suite somewhere.
@@ -71,6 +73,10 @@ come first because the judgment checks below consume their output:
   in the same session — the boundary is the task, not the session. See
   `signatry-brand-core` v1.1 or `signatry-pptx-brand` v2.5 for examples of
   a single entry covering a whole trim/cleanup pass, not a blow-by-blow.
+- A plugin under `plugins/` follows the same rule as one unit: its
+  `.claude-plugin/plugin.json` version and every SKILL.md `version` and
+  `release_date` move together, with one `_exclude/CHANGELOG.md` at the
+  plugin root (its `tests/test_versions.py` checks they agree).
 - "Development note" / provenance-style prose in a `SKILL.md` body (e.g.
   "confirmed with Ben, July 2026") can usually move to that skill's
   `CHANGELOG.md`, provided the operational fact stays put and the edit
@@ -145,7 +151,9 @@ come first because the judgment checks below consume their output:
 ## Data handling
 
 `lint_skills.py`'s Restricted-data scan (IT15) covers SSNs, payment cards,
-bank/account numbers, and credentials across every skill's text files — a
-backstop, not the only safeguard. Anything Restricted found outside a skill
-(donor SSNs, health/financial detail, Board-only material) should never be
+bank/account numbers, and credentials across every UTF-8 file in every
+skill and every plugin (`plugins/`), whatever its suffix (local files git
+ignores and packaging leaves out, such as a `.env` or `state/` data, are
+skipped) — a backstop, not the only safeguard.
+Anything Restricted found outside a skill (donor SSNs, health/financial detail, Board-only material) should never be
 processed — stop and point to IT15/IT14 Policy 10.
