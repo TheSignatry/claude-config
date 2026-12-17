@@ -5,6 +5,7 @@ unreadable, or malformed file stops the caller with a message that names the pro
 so a bad file never turns into a page that silently does nothing.
 
   settings.py show                print the saved settings, or say there are none
+  settings.py notes               print where plan notes go: "folder PATH", "claude-docs", or "none"
   settings.py notes-dir           print the plan notes folder as an absolute path, or "none"
   settings.py save --in FILE      check FILE and save it as the settings
   settings.py decline             stop the setup offer at session start until settings are saved
@@ -78,6 +79,11 @@ def check(settings: object) -> dict:
     days = settings.get("default_days", DEFAULTS["default_days"])
     if not (isinstance(days, int) and not isinstance(days, bool) and days > 0):
         raise SettingsError("'default_days' must be a whole number above zero")
+    if "plan_docs" in settings:
+        if settings["plan_docs"] is not True:
+            raise SettingsError("'plan_docs' must be true; leave it out to keep plan notes elsewhere")
+        if "notes_dir" in settings:
+            raise SettingsError("set 'notes_dir' or 'plan_docs', not both: plan notes go to one place")
     checked = {**DEFAULTS, **settings, "repos": filled}
     checked["repos_root"] = _folder("repos_root", settings["repos_root"], example="~/Code")
     if "notes_dir" in settings:
@@ -137,6 +143,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("show")
+    sub.add_parser("notes")
     sub.add_parser("notes-dir")
     write = sub.add_parser("save")
     write.add_argument("--in", dest="infile", required=True, type=Path, help="the confirmed settings as JSON")
@@ -144,6 +151,12 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "show":
         print(SETTINGS.read_text(encoding="utf-8") if SETTINGS.exists() else f"No settings yet at {SETTINGS}.")
+    elif args.command == "notes":
+        settings = load_or_exit()
+        if settings.get("plan_docs"):
+            print("claude-docs")
+        else:
+            print(f"folder {settings['notes_dir']}" if "notes_dir" in settings else "none")
     elif args.command == "notes-dir":
         print(load_or_exit().get("notes_dir", "none"))
     elif args.command == "save":

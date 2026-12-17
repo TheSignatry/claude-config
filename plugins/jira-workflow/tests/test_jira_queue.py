@@ -436,12 +436,14 @@ class Settings(unittest.TestCase):
             "jira_site": ["https://example.atlassian.net", "example.atlassian.net/", "example atlassian.net",
                           " example.atlassian.net"],
             "connector": ["", "  ", None, 3],
+            "plan_docs": [False, "true", 1, None],
         }
         for key, values in cases.items():
             for value in values:
                 with self.subTest(key=key, value=value):
                     self.assertRefused(dict(self.raw(), **{key: value}), f"'{key}'")
         self.assertRefused(dict(self.raw(), repos_root="~no-such-user-here/repos"), "'repos_root' starts with an unknown home folder")
+        self.assertRefused(dict(self.raw(), plan_docs=True, notes_dir="~/Plan Notes"), "not both")
 
     def test_bad_repo_values_are_refused(self):
         cases = {
@@ -499,6 +501,7 @@ class Settings(unittest.TestCase):
         self.assertEqual(loaded["repos"]["example-api"]["default_ticket"], "OPS-12")
         repo["default_ticket"] = None  # none, as leaving it out
         settings.check(data)
+        self.assertIs(settings.check(dict(self.raw(), plan_docs=True))["plan_docs"], True)
 
     def test_a_saved_file_with_a_bad_value_does_not_load(self):
         with tempfile.TemporaryDirectory() as folder:

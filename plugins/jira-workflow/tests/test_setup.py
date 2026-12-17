@@ -62,6 +62,7 @@ class Hook(unittest.TestCase):
             ("not UTF-8", b'{"name": "Test Person \xe9"}', "could not read"),
             ("a refused value", json.dumps(dict(GOOD, repos_root="~no-such-user-here/Code")),
              "'repos_root' starts with an unknown home folder"),
+            ("two places for plan notes", json.dumps(dict(GOOD, notes_dir="~/Plan Notes", plan_docs=True)), "not both"),
         ]
         for name, content, words in cases:
             with self.subTest(name):
@@ -78,6 +79,16 @@ class Hook(unittest.TestCase):
         text = self.run_hook()
         self.assertIn("Jira is the system of record", text)
         self.assertNotIn("jira-workflow setup", text)
+
+    def test_notes_command_prints_where_plan_notes_go(self):
+        env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
+        command = [sys.executable, str(SCRIPTS / "settings.py"), "notes"]
+        for changes, printed in (({}, "none\n"), ({"notes_dir": "~/Plan Notes"}, f"folder {self.home / 'Plan Notes'}\n"),
+                                 ({"plan_docs": True}, "claude-docs\n")):
+            with self.subTest(changes=changes):
+                self.write_settings(json.dumps(dict(GOOD, **changes)))
+                self.assertEqual(subprocess.run(command, capture_output=True, text=True, env=env, check=True).stdout,
+                                 printed)
 
     def test_notes_dir_command_prints_the_folder_or_none(self):
         env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
