@@ -10,11 +10,11 @@ Two Claude Code skills that keep Jira tickets in step with the work on them. Cla
 
 At the first session after install, Claude offers to run setup (`/jira-workflow:jira-ticket-flow setup`) once it has answered your first request. Setup asks for your name, repos folder, and where plan notes go, proposes your Jira site, projects, workflows, GitHub org, and repos' branches, and saves nothing until you confirm. It asks for no passwords or tokens. Say no and the offer stops; run the command any time later.
 
-Each person's settings live in `~/.claude/state/jira-ticket-flow/settings.json`, outside the plugin, so they are never committed or overwritten by an update: your name (for the disclosure line on comments), Jira site, GitHub org, repos folder, where your plan notes go (optional), each project's status flow, and each repo's dev and release branches. Optional: the Atlassian connector's name, if it isn't "Atlassian MCP", and per repo, an umbrella ticket for pull requests that name no ticket and labels for its new tickets. `skills/jira-ticket-flow/settings.example.json` shows the shape. Both skills read it through `skills/jira-ticket-flow/scripts/settings.py`, which stops with a message naming the problem when the file is missing, incomplete, or has a bad value.
+Each person's settings live in `~/.claude/state/jira-ticket-flow/settings.json`, outside the plugin, so they are never committed or overwritten by an update: your name (for the disclosure line on comments), Jira site, GitHub org, repos folder, where your plan notes go (optional: a Markdown folder, or Claude Docs with one private doc per plan), each project's status flow, and each repo's dev and release branches. Optional: the Atlassian connector's name, if it isn't "Atlassian MCP", and per repo, an umbrella ticket for pull requests that name no ticket and labels for its new tickets. `skills/jira-ticket-flow/settings.example.json` shows the shape. Both skills read it through `skills/jira-ticket-flow/scripts/settings.py`, which stops with a message naming the problem when the file is missing, incomplete, or has a bad value.
 
 ## Requirements
 
-Claude Code with the Atlassian and claude-artifacts connectors, the GitHub CLI (`gh`) signed in, and Python 3. The queue lives in the review page's database, so without claude-artifacts nothing can be queued: Claude gives each update as a change to make in Jira by hand. Without `git` and `gh` on the PATH, the session-start hook stays silent: no rules and no setup offer. The queue page's declaration includes the connector's `executeWrite`, which can make any non-destructive Atlassian write; the page uses it only for `createJiraIssueLink`, to make a new ticket's links, and `tests/test_jira_queue.py` checks that.
+Claude Code with the Atlassian and claude-artifacts connectors, the GitHub CLI (`gh`) signed in, and Python 3. The queue lives in the review page's database, so without claude-artifacts nothing can be queued: Claude gives each update as a change to make in Jira by hand. Without `git` and `gh` on the PATH, the session-start hook stays silent: no rules and no setup offer. The queue page's declaration includes the connector's `executeWrite`, which can make any non-destructive Atlassian write; the page uses it only for `createJiraIssueLink`, to make a new ticket's links, and `tests/test_jira_queue.py` checks that. Plan notes in Claude Docs also need the Claude Docs connector; Claude keeps an index of those docs in `plan-docs.json` in the state folder, rebuilt from the docs when it goes missing. Two sessions changing plans at the same moment can drop one index update, and the next rebuild restores it.
 
 ## Build and upload
 
@@ -38,8 +38,9 @@ Every uploaded version is kept, and members get the one marked Current: to roll 
 
 ## Uninstalling
 
-Removing the plugin leaves three things behind:
+Removing the plugin leaves these behind:
 
-- **The state folder**, `~/.claude/state/jira-ticket-flow/`: `settings.json`, `artifact.json`, and `setup-declined` if setup was turned down. Delete the folder to remove them.
+- **The state folder**, `~/.claude/state/jira-ticket-flow/`: `settings.json`, `artifact.json`, `plan-docs.json` if plan notes are in Claude Docs, and `setup-declined` if setup was turned down. Delete the folder to remove them.
+- **Plan docs**, if plan notes are in Claude Docs: they stay in the person's claude.ai account, as their own docs.
 - **The queue page**, an artifact in the person's claude.ai account (its link is in `artifact.json`), with the queue in its database. It can still change Jira through their Atlassian connector when opened, so delete it in claude.ai.
 - **Comments and changes already made in Jira**, which stay as they are.
