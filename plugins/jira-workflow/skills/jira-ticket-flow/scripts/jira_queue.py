@@ -68,7 +68,7 @@ A draft (the JSON Claude pipes in):
    "source": "ticket-flow" | "pr-sync", "moment": "start", "status_from": "To Do",
    "status_to": "In Progress", "comment": "text", "new_ticket": {...},
    "fields": {"labels": ["api"]}, "base": {"description": "live text when drafted"},
-   "flags": ["..."], "others_ticket": false, "plan": "path relative to the notes folder"}
+   "flags": ["..."], "others_ticket": false, "plan": "path relative to the notes folder, or a plan doc's link"}
 A new ticket looks like:
   {"project": "PROJ", "type": "Task", "summary": "...", "description": "...",
    "labels": ["web"], "assignee": {"accountId": "..."}, "parent": "PROJ-1",

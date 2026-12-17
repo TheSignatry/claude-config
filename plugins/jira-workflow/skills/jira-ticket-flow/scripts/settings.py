@@ -6,7 +6,6 @@ so a bad file never turns into a page that silently does nothing.
 
   settings.py show                print the saved settings, or say there are none
   settings.py notes               print where plan notes go: "folder PATH", "claude-docs", or "none"
-  settings.py notes-dir           print the plan notes folder as an absolute path, or "none"
   settings.py save --in FILE      check FILE and save it as the settings
   settings.py decline             stop the setup offer at session start until settings are saved
 """
@@ -144,7 +143,6 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("show")
     sub.add_parser("notes")
-    sub.add_parser("notes-dir")
     write = sub.add_parser("save")
     write.add_argument("--in", dest="infile", required=True, type=Path, help="the confirmed settings as JSON")
     sub.add_parser("decline")
@@ -157,8 +155,6 @@ def main() -> None:
             print("claude-docs")
         else:
             print(f"folder {settings['notes_dir']}" if "notes_dir" in settings else "none")
-    elif args.command == "notes-dir":
-        print(load_or_exit().get("notes_dir", "none"))
     elif args.command == "save":
         try:
             save(json.loads(args.infile.expanduser().read_text(encoding="utf-8")))
