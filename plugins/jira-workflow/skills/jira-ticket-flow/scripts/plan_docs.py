@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -62,9 +63,10 @@ def read(path: Path = INDEX) -> list[dict] | None:
 
 
 def write(docs: list[dict], path: Path = INDEX) -> None:
-    """Replace the index in one step, so a crash never leaves half a file."""
+    """Replace the index in one step, so a crash never leaves half a file. The temp name
+    carries the process ID, so two sessions writing at once never share one temp file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     temporary.write_text(json.dumps({"docs": docs}, indent=2) + "\n", encoding="utf-8")
     temporary.replace(path)
 

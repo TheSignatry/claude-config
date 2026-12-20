@@ -154,7 +154,7 @@ class CommandLine(unittest.TestCase):
                                         "status": "active", "jira": [TICKET]}]))
         self.assertEqual(self.run_script("rebuild", "--from", str(rebuilt)).stdout, "indexed 1 plan docs\n")
         self.assertEqual(self.run_script("find", "--ticket", TICKET).stdout, URL + "\n")
-        self.assertFalse(self.index.with_suffix(".tmp").exists())
+        self.assertEqual(list(self.index.parent.glob(self.index.name + ".*.tmp")), [])
 
 
 if __name__ == "__main__":
