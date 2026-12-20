@@ -1,0 +1,37 @@
+{
+  "name": "Your Name",
+  "jira_site": "your-site.atlassian.net",
+  "github_owner": "your-github-org",
+  "repos_root": "~/path/to/your/repos",
+  "notes_dir": "~/Documents/Plan Notes",
+  "default_days": 14,
+  "projects": {
+    "PROJ": {
+      "flow": [
+        "To Do",
+        "In Progress",
+        "Review",
+        "Done"
+      ],
+      "in_progress": "In Progress",
+      "review": "Review",
+      "done": "Done"
+    }
+  },
+  "repos": {
+    "example-api": {
+      "dev_branch": "dev",
+      "release_branch": "main"
+    },
+    "example-web": {
+      "dev_branch": "staging",
+      "release_branch": "main",
+      "labels": ["web"]
+    },
+    "example-pipeline": {
+      "dev_branch": "dev",
+      "release_branch": "main",
+      "default_ticket": "PROJ-100"
+    }
+  }
+}

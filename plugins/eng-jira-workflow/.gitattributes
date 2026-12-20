@@ -1,0 +1,5 @@
+# Left out of a `git archive` of this folder, matching what skills/package_plugin.py
+# leaves out of the upload zip (see README.md, "Build and upload").
+/tests export-ignore
+/.gitattributes export-ignore
+/_exclude export-ignore

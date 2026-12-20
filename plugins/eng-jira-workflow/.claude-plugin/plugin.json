@@ -1,0 +1,12 @@
+{
+  "name": "eng-jira-workflow",
+  "description": "Keep Jira tickets in step with the work on them. Claude drafts ticket updates and pull request notes into a private review queue; a person approves each one and posts comments by hand.",
+  "author": {
+    "name": "Eugene Park",
+    "email": "epark@thesignatry.com"
+  },
+  "version": "0.1.0",
+  "metadata": {
+    "release_date": "2026-12-14"
+  }
+}
