@@ -5,24 +5,24 @@
 | Skill Section | Lines | Tokens | Notes |
 |---|---|---|---|
 | Description (frontmatter) | 1 | 181 | Always loaded, every skill, every turn (FYI — length/quality governed by lint) |
-| Body (`SKILL.md`) | 63 | 3,181 | Loaded whenever this skill triggers |
-| Deferred (`reference/`, `scripts/`, `assets/`) | 626 | 10,682 | Loaded only if `SKILL.md` points Claude to it (2 files) |
-| **Total** | **690** | **14,044** | Worst case if everything is read |
+| Body (`SKILL.md`) | 63 | 3,224 | Loaded whenever this skill triggers |
+| Deferred (`reference/`, `scripts/`, `assets/`) | 624 | 10,609 | Loaded only if `SKILL.md` points Claude to it (2 files) |
+| **Total** | **688** | **14,014** | Worst case if everything is read |
 
 ## Comparison
 
 **Deferred usage:** `deferred-alternatives` — A run loads exactly one of the two deferred files. references/visual_system.md is read into context before authoring any artifact, as SKILL.md requires; scripts/main_plan.py is executed and never read. They are never both in context, so Typical Call should be one file rather than their sum.
 
-`acos-main`'s typical-call footprint is 1.59x the Signatry median (9,510 vs 5,995 tokens across 17 skills).
+`acos-main`'s typical-call footprint is 1.58x the Signatry median (9,480 vs 5,995 tokens across 17 skills).
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 541 | 690 | 253 | 501 |
-| Tokens | 9,510 | 14,044 | 5,995 | 8,100 |
+| Lines | 539 | 688 | 253 | 501 |
+| Tokens | 9,480 | 14,014 | 5,995 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.4, recorded 2026-11-04).
+Compared to the last recorded version (v0.4, released 2026-09-24): total lines **-2 (-0.3%)**, total tokens **-30 (-0.2%)**.
 
 ## Findings
 

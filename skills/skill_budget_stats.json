@@ -1,6 +1,6 @@
 {
   "corpus": {
-    "recorded_at": "2026-12-04",
+    "recorded_at": "2026-12-20",
     "sibling_count": 17,
     "median_typical_lines": 253,
     "median_typical_tokens": 5995
@@ -822,6 +822,30 @@
             "tokens": 35089
           }
         }
+      },
+      {
+        "version": "0.13",
+        "release_date": "2026-12-20",
+        "recorded_at": "2026-12-20",
+        "composition": {
+          "description": {
+            "lines": 1,
+            "tokens": 253
+          },
+          "body": {
+            "lines": 179,
+            "tokens": 8381
+          },
+          "deferred": {
+            "lines": 2720,
+            "tokens": 27044,
+            "file_count": 3
+          },
+          "total": {
+            "lines": 2900,
+            "tokens": 35678
+          }
+        }
       }
     ],
     "acos-calendar-analysis": [
@@ -1040,6 +1064,30 @@
             "tokens": 28126
           }
         }
+      },
+      {
+        "version": "0.11",
+        "release_date": "2026-12-20",
+        "recorded_at": "2026-12-20",
+        "composition": {
+          "description": {
+            "lines": 1,
+            "tokens": 250
+          },
+          "body": {
+            "lines": 55,
+            "tokens": 2756
+          },
+          "deferred": {
+            "lines": 2029,
+            "tokens": 25620,
+            "file_count": 1
+          },
+          "total": {
+            "lines": 2085,
+            "tokens": 28626
+          }
+        }
       }
     ],
     "acos-jira-analysis": [
@@ -1208,6 +1256,30 @@
           "total": {
             "lines": 4630,
             "tokens": 62546
+          }
+        }
+      },
+      {
+        "version": "0.9",
+        "release_date": "2026-12-20",
+        "recorded_at": "2026-12-20",
+        "composition": {
+          "description": {
+            "lines": 1,
+            "tokens": 254
+          },
+          "body": {
+            "lines": 112,
+            "tokens": 5133
+          },
+          "deferred": {
+            "lines": 4555,
+            "tokens": 57657,
+            "file_count": 12
+          },
+          "total": {
+            "lines": 4668,
+            "tokens": 63044
           }
         }
       }
@@ -1452,6 +1524,30 @@
             "tokens": 34247
           }
         }
+      },
+      {
+        "version": "0.13",
+        "release_date": "2026-12-20",
+        "recorded_at": "2026-12-20",
+        "composition": {
+          "description": {
+            "lines": 1,
+            "tokens": 93
+          },
+          "body": {
+            "lines": 166,
+            "tokens": 11177
+          },
+          "deferred": {
+            "lines": 1815,
+            "tokens": 23496,
+            "file_count": 4
+          },
+          "total": {
+            "lines": 1982,
+            "tokens": 34766
+          }
+        }
       }
     ],
     "acos-main": [
@@ -1524,6 +1620,30 @@
           "total": {
             "lines": 690,
             "tokens": 14044
+          }
+        }
+      },
+      {
+        "version": "0.5",
+        "release_date": "2026-12-20",
+        "recorded_at": "2026-12-20",
+        "composition": {
+          "description": {
+            "lines": 1,
+            "tokens": 181
+          },
+          "body": {
+            "lines": 63,
+            "tokens": 3224
+          },
+          "deferred": {
+            "lines": 624,
+            "tokens": 10609,
+            "file_count": 2
+          },
+          "total": {
+            "lines": 688,
+            "tokens": 14014
           }
         }
       }

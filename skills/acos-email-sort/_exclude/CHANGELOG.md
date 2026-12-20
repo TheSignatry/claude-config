@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 0.13 — 2026-12-20
+
+**Finds acos-aboutme's profile in the plugin layout.** The acos skills now install as one plugin per skill (`~/.claude/plugins/synced/<id>/<skill>/skills/<skill>/`), so acos-aboutme's profile sits three folders up instead of one. Every instruction passed `--aboutme ../acos-aboutme/state/profile.json`, which found nothing after the move, and each skill ran as if the owner had never enrolled. Found on 20 Dec 2026, when the plugin installs turned out to have empty state folders.
+
+- The vendored shared-defaults block gains `resolve_aboutme_path()`. `classify` and `render` read `--aboutme`, else `state/config.json`'s `aboutme_profile_path`, and when that is unset or the old `../acos-aboutme/state/profile.json` default, look in the flat layout and then the plugin layout from this skill's own folder. With no profile anywhere, the local fallback fields still apply, as before.
+- SKILL.md describes the lookup instead of the old fixed default.
+
 ## 0.12 — 2026-10-13
 
 New judgment rule, requested by the owner: a calendar invitation still awaiting his accept/decline — a new meeting invite, an "Updated invitation:" notice, or a vendor email whose substance is a specific upcoming meeting he hasn't responded to — now routes to `3_delegate` so Ashleigh can coordinate the response, instead of being filed to `7_toBeFiled` with no attendance decision ever made. Motivating case from the 2026-10-13 run: four duplicate Info-Tech Service Desk Analytics quarterly-review invites and a WhiteStone series update were all filed as routine mail. Deliberately unchanged: meeting reminders for already-accepted meetings (deterministic `routine_notification`) and others' RSVP artifacts (`Accepted:`/`Declined:`/`Tentative:`). Duplicate resends of one invitation send one copy to `3_delegate` and the rest to `7_toBeFiled`. Judgment-layer only — no `triage.py` or `defaults.json` change. The 2026-10-13 mis-filings were corrected in the live mailbox the same day (one Info-Tech invite to `3_delegate`, three duplicates left filed).

@@ -2,6 +2,15 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 0.13 — 2026-12-20
+
+**Plugin installs: the profile is found again, and the backup tool covers them.** The acos skills now install as one plugin per skill (`~/.claude/plugins/synced/<id>/<skill>/skills/<skill>/`), so acos-aboutme's profile sits three folders up instead of one. Every instruction passed `--aboutme ../acos-aboutme/state/profile.json`, which found nothing after the move, and each skill ran as if the owner had never enrolled. Found on 20 Dec 2026, when the plugin installs turned out to have empty state folders.
+
+- `scripts/state_backup.py` finds plugin installs under `~/.claude/plugins/` and treats each acos skill there as its own root, so email-sort's ledger and run history are snapshotted too. Before this, only the copy the script ran from was found.
+- Roots recorded in earlier snapshot manifests are carried forward while they still exist, so a development checkout added once with `--root` stays in later snapshots.
+- "For skill authors" documents both layouts and the vendored `resolve_aboutme_path()` helper; the backup section documents plugin discovery and remembered roots.
+- Checked against a fixture HOME with a plugin layout (four acos skills, `--roots`, a snapshot, and a later run without `--root`), then on this machine, where the real profile and the newer email-sort state were restored into the plugin folders from snapshot 20261220T191142Z.
+
 ## 0.12 — 2026-11-15
 
 **SUP "In Progress" counts as work on our side, and internal notes stop counting as customer updates, for acos-jira-analysis 0.8.** A 15 Nov Personal Focus run parked SUP-1243 (In Progress, High urgency, past its Sep 30 due date) and left it out of Next moves, because "In Progress" was in no support status list. Support QA had the same gap: an In Progress ticket got no status group, so its stale-on-our-side check never ran.

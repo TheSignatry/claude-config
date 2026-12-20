@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 0.11 — 2026-12-20
+
+**Finds acos-aboutme's profile in the plugin layout.** The acos skills now install as one plugin per skill (`~/.claude/plugins/synced/<id>/<skill>/skills/<skill>/`), so acos-aboutme's profile sits three folders up instead of one. Every instruction passed `--aboutme ../acos-aboutme/state/profile.json`, which found nothing after the move, and each skill ran as if the owner had never enrolled. Found on 20 Dec 2026, when the plugin installs turned out to have empty state folders.
+
+- The vendored shared-defaults block gains `resolve_aboutme_path()`. With no `--aboutme`, or the old relative default, it tries the flat layout and then the plugin layout from this skill's own folder, independent of the working directory. An explicit path is used as given.
+- `--aboutme` now defaults to that lookup on `plan` and `correct`; SKILL.md no longer passes a path. All 24 tests pass.
+
 ## 0.10 — 2026-12-04
 
 **An event shown as free never counts as Capacity unavailable.** Found in the 7 Dec week plan and the November retrospective.

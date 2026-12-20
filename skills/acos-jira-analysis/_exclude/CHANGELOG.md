@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 0.9 — 2026-12-20
+
+**Finds acos-aboutme's profile in the plugin layout.** The acos skills now install as one plugin per skill (`~/.claude/plugins/synced/<id>/<skill>/skills/<skill>/`), so acos-aboutme's profile sits three folders up instead of one. Every instruction passed `--aboutme ../acos-aboutme/state/profile.json`, which found nothing after the move, and each skill ran as if the owner had never enrolled. Found on 20 Dec 2026, when the plugin installs turned out to have empty state folders.
+
+- The vendored shared-defaults block gains `resolve_aboutme_path()`. With no `--aboutme`, or the old relative default, it tries the flat layout and then the plugin layout from this skill's own folder, independent of the working directory. An explicit path is used as given.
+- All six plan commands now default `--aboutme` to that lookup, and SKILL.md no longer passes a path. All 160 tests pass.
+
 ## 0.8 — 2026-11-15
 
 **Reads the v2 Atlassian connector.** The connector's move to v2 changed the page shape, and every report misread it. A 13 Nov Personal Focus run flagged all 15 of the owner's roadmap ideas as missing every required field, showed GE-262 as having no Give ticket ID, and filed an overdue, high-urgency ticket under "close or hand off". Every link in the standard report's markdown came out empty. The v2 differences, verified live on TRM-295 and SUP-1244:

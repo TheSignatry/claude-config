@@ -1,8 +1,8 @@
 ---
 name: acos-main
 description: "Orchestrates the acos family into three time-perspective reports, each rendered as one branded HTML artifact (or markdown, on request): morning-plan (today's schedule + freshly-sorted mail + urgent Jira, run first thing), week-plan (the upcoming Mon-Sun week's time allocation, key meetings, critical mail, a 2-week product window, and open support tickets), and month-retro (last month's time-allocation vs. benchmark vs. prior month, delivered products, support-ticket performance, and email volume). Use when: run my morning plan, morning brief, what's my day look like, run my week plan, how's my week shaping up, weekly preview, run my month retro, monthly retrospective, how did last month go, acos main, run acos-main."
-version: "0.4"
-release_date: "2026-09-24"
+version: "0.5"
+release_date: "2026-12-20"
 ---
 
 ## Context
@@ -15,7 +15,7 @@ Like every sibling, `scripts/main_plan.py` has no content judgment in it — dat
 
 ## Config (read from acos-aboutme)
 
-`acos-main` needs no profile fields of its own — it only orchestrates, and each sibling already reads what it needs from `acos-aboutme`'s `state/profile.json` (path `../acos-aboutme/state/profile.json` from here) via its own `plan` command. If a sibling's `plan` step fails because the profile is missing or thin, relay that sibling's own error message to the owner and point them at `acos-aboutme` or the specific sibling to enroll — don't guess at the missing config to work around it.
+`acos-main` needs no profile fields of its own — it only orchestrates, and each sibling already reads what it needs from `acos-aboutme`'s `state/profile.json` (the scripts find it next to this skill in either install layout: flat, `../acos-aboutme/state/profile.json`, or plugin, `../../../acos-aboutme/skills/acos-aboutme/state/profile.json`; pass `--aboutme PATH` only to override) via its own `plan` command. If a sibling's `plan` step fails because the profile is missing or thin, relay that sibling's own error message to the owner and point them at `acos-aboutme` or the specific sibling to enroll — don't guess at the missing config to work around it.
 
 ## Which perspective
 

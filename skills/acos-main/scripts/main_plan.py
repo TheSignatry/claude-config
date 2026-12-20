@@ -42,8 +42,6 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-DEFAULT_ABOUTME_PATH = "../acos-aboutme/state/profile.json"
-
 # Category swatches for the time-allocation chart. Every value below is a
 # Signatry brand color: seven are base hexes and "Capacity unavailable" is
 # Midnight at 40%. The authoritative source is
@@ -128,14 +126,14 @@ def cmd_morning_plan(args):
                 "order": 2,
                 "parallel_with": 3,
                 "skill": "acos-calendar-analysis",
-                "action": f"Run scripts/calendar_report.py plan --period day --date {today.isoformat()} --aboutme {DEFAULT_ABOUTME_PATH}, fetch, then report --format json.",
+                "action": f"Run scripts/calendar_report.py plan --period day --date {today.isoformat()}, fetch, then report --format json.",
                 "note": "Day mode has no time_allocation/benchmark section -- that's expected, not a gap.",
             },
             {
                 "order": 3,
                 "parallel_with": 2,
                 "skill": "acos-jira-analysis",
-                "action": f"Run scripts/jira_report.py plan --aboutme {DEFAULT_ABOUTME_PATH}, fetch, then report --format json.",
+                "action": f"Run scripts/jira_report.py plan, fetch, then report --format json.",
                 "note": "No --since/--until needed here -- morning-plan only needs the standard overdue/upcoming buckets, filtered to today by `compose`.",
             },
             {
@@ -163,14 +161,14 @@ def cmd_week_plan(args):
                 "order": 1,
                 "parallel_with": 2,
                 "skill": "acos-calendar-analysis",
-                "action": f"Run scripts/calendar_report.py plan --period week --date {start.isoformat()} --aboutme {DEFAULT_ABOUTME_PATH}, fetch, then report --format json.",
+                "action": f"Run scripts/calendar_report.py plan --period week --date {start.isoformat()}, fetch, then report --format json.",
                 "note": "Week mode includes time_allocation + benchmark -- the source for the segmented day bars.",
             },
             {
                 "order": 2,
                 "parallel_with": 1,
                 "skill": "acos-jira-analysis",
-                "action": f"Run scripts/jira_report.py plan --aboutme {DEFAULT_ABOUTME_PATH}, fetch, then report --format json.",
+                "action": f"Run scripts/jira_report.py plan, fetch, then report --format json.",
                 "note": "product_detail's window is already 14 days by the profile's own default (jira_workspaces.upcoming_window_days) -- matches the '2-week product window' ask with no override needed. If that default is ever changed to something other than 14, pass an explicit note in the artifact rather than silently reporting a different window than what was asked for.",
             },
             {
@@ -206,20 +204,20 @@ def cmd_month_retro(args):
                 "order": 1,
                 "parallel_with": 2,
                 "skill": "acos-calendar-analysis",
-                "action": f"Run scripts/calendar_report.py plan --period month --date {target_start.isoformat()} --aboutme {DEFAULT_ABOUTME_PATH}, fetch, then report --format json.",
+                "action": f"Run scripts/calendar_report.py plan --period month --date {target_start.isoformat()}, fetch, then report --format json.",
             },
             {
                 "order": 2,
                 "parallel_with": 1,
                 "skill": "acos-calendar-analysis",
-                "action": f"Repeat for the prior month: plan --period month --date {prior_start.isoformat()} --aboutme {DEFAULT_ABOUTME_PATH}, fetch, then report --format json.",
+                "action": f"Repeat for the prior month: plan --period month --date {prior_start.isoformat()}, fetch, then report --format json.",
                 "note": "Two independent report calls, not a sibling-skill change -- Outlook retains full history, so any past month can be recomputed live.",
             },
             {
                 "order": 3,
                 "skill": "acos-jira-analysis",
                 "action": (
-                    f"Run scripts/jira_report.py plan --aboutme {DEFAULT_ABOUTME_PATH} "
+                    f"Run scripts/jira_report.py plan "
                     f"--since {target_start.isoformat()} --until {target_end.isoformat()}, fetch (including the "
                     "extra product_delivered/support_resolved queries this adds), then report --format json."
                 ),

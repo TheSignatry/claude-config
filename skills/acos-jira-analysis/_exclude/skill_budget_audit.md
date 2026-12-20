@@ -5,24 +5,24 @@
 | Skill Section | Lines | Tokens | Notes |
 |---|---|---|---|
 | Description (frontmatter) | 1 | 254 | Always loaded, every skill, every turn (FYI — length/quality governed by lint) |
-| Body (`SKILL.md`) | 112 | 5,158 | Loaded whenever this skill triggers |
-| Deferred (`reference/`, `scripts/`, `assets/`) | 4,517 | 57,134 | Loaded only if `SKILL.md` points Claude to it (12 files) |
-| **Total** | **4,630** | **62,546** | Worst case if everything is read |
+| Body (`SKILL.md`) | 112 | 5,133 | Loaded whenever this skill triggers |
+| Deferred (`reference/`, `scripts/`, `assets/`) | 4,555 | 57,657 | Loaded only if `SKILL.md` points Claude to it (12 files) |
+| **Total** | **4,668** | **63,044** | Worst case if everything is read |
 
 ## Comparison
 
 **Deferred usage:** `deferred-alternatives` — Scripts (jira_report.py, qa_common.py, and one module per report) and assets (page templates, qa_base.css) are executed or injected by the script, never read into context. The four references/*_design.md files are alternatives: each is consumed by its own report (the script injects it into that page), and a normal call runs one report, so at most one is ever opened.
 
-`acos-jira-analysis`'s typical-call footprint is 3.39x the Signatry median (20,311 vs 5,995 tokens across 17 skills) **[OUTLIER]**.
+`acos-jira-analysis`'s typical-call footprint is 3.47x the Signatry median (20,809 vs 5,995 tokens across 17 skills) **[OUTLIER]**.
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 1,332 | 4,630 | 253 | 501 |
-| Tokens | 20,311 | 62,546 | 5,995 | 8,100 |
+| Lines | 1,370 | 4,668 | 253 | 501 |
+| Tokens | 20,809 | 63,044 | 5,995 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.8, recorded 2026-11-15).
+Compared to the last recorded version (v0.8, released 2026-11-15): total lines **+38 (+0.8%)**, total tokens **+498 (+0.8%)**.
 
 ## Findings
 

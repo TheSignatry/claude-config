@@ -293,6 +293,43 @@ def load_acos_profile(aboutme_path):
         except (OSError, ValueError):
             defaults = {}
     return _acos_overlay(defaults, profile)
+
+
+# Where acos-aboutme's profile sits, relative to the consuming skill's own
+# folder (the parent of scripts/). Two install layouts exist side by side:
+#   flat   -- skills as siblings: a repo checkout's skills/, or a Console sync
+#             folder ~/.claude/skills/synced/<id>/<skill>/
+#   plugin -- one plugin per skill: ~/.claude/plugins/synced/<id>/<skill>/
+#             skills/<skill>/, so acos-aboutme is three levels up, not one.
+# The old instructions hardcoded the flat path relative to the working
+# directory, which silently found nothing once skills moved to plugins.
+ACOS_PROFILE_CANDIDATES = (
+    ("..", "acos-aboutme", "state", "profile.json"),
+    ("..", "..", "..", "acos-aboutme", "skills", "acos-aboutme", "state", "profile.json"),
+)
+ACOS_LEGACY_ABOUTME_ARG = "../acos-aboutme/state/profile.json"
+
+
+def resolve_aboutme_path(arg=None, skill_dir=None):
+    """The acos-aboutme profile path to read.
+
+    An explicit path is honoured as given, so a missing one still produces the
+    caller's own not-found message naming it. No path, or the legacy relative
+    default that every SKILL.md used to pass, means "find it": the legacy path
+    is kept if it exists from the working directory, otherwise each layout in
+    ACOS_PROFILE_CANDIDATES is tried from the skill folder. When nothing
+    exists, the flat candidate is returned so not-enrolled handling is
+    unchanged."""
+    if arg and arg != ACOS_LEGACY_ABOUTME_ARG:
+        return arg
+    if arg and Path(arg).exists():
+        return arg
+    base = Path(skill_dir) if skill_dir else Path(__file__).resolve().parent.parent
+    candidates = [base.joinpath(*parts) for parts in ACOS_PROFILE_CANDIDATES]
+    for cand in candidates:
+        if cand.exists():
+            return str(cand.resolve())
+    return str(candidates[0])
 # --- end acos shared-defaults overlay ---------------------------------------
 
 
@@ -983,7 +1020,7 @@ def classify_message(message, config, templates, ledger):
 
 def cmd_classify(args):
     config = load_config(args.config)
-    config = merge_aboutme(config, load_aboutme(args.aboutme))
+    config = merge_aboutme(config, load_aboutme(resolve_aboutme_path(args.aboutme or config.get("aboutme_profile_path"))))
     templates = load_templates(args.templates)
     ledger = load_ledger(args.ledger)
     messages = load_json(args.messages)
@@ -1205,7 +1242,7 @@ def cmd_render_template(args):
         sys.exit(1)
 
     config = load_config(args.config)
-    config = merge_aboutme(config, load_aboutme(args.aboutme))
+    config = merge_aboutme(config, load_aboutme(resolve_aboutme_path(args.aboutme or config.get("aboutme_profile_path"))))
     signoff = config.get("signoff") or ""
     personal_linkedin_url = config.get("personal_linkedin_url") or ""
     careers_url = config.get("careers_url") or ""

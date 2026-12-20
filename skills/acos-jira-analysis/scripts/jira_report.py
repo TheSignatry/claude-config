@@ -91,7 +91,6 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-DEFAULT_ABOUTME_PATH = "../acos-aboutme/state/profile.json"
 DEFAULT_WINDOW_DAYS = 14
 PRODUCT_DELIVERED_LOOKBACK_DAYS = 180
 
@@ -192,6 +191,43 @@ def load_acos_profile(aboutme_path):
         except (OSError, ValueError):
             defaults = {}
     return _acos_overlay(defaults, profile)
+
+
+# Where acos-aboutme's profile sits, relative to the consuming skill's own
+# folder (the parent of scripts/). Two install layouts exist side by side:
+#   flat   -- skills as siblings: a repo checkout's skills/, or a Console sync
+#             folder ~/.claude/skills/synced/<id>/<skill>/
+#   plugin -- one plugin per skill: ~/.claude/plugins/synced/<id>/<skill>/
+#             skills/<skill>/, so acos-aboutme is three levels up, not one.
+# The old instructions hardcoded the flat path relative to the working
+# directory, which silently found nothing once skills moved to plugins.
+ACOS_PROFILE_CANDIDATES = (
+    ("..", "acos-aboutme", "state", "profile.json"),
+    ("..", "..", "..", "acos-aboutme", "skills", "acos-aboutme", "state", "profile.json"),
+)
+ACOS_LEGACY_ABOUTME_ARG = "../acos-aboutme/state/profile.json"
+
+
+def resolve_aboutme_path(arg=None, skill_dir=None):
+    """The acos-aboutme profile path to read.
+
+    An explicit path is honoured as given, so a missing one still produces the
+    caller's own not-found message naming it. No path, or the legacy relative
+    default that every SKILL.md used to pass, means "find it": the legacy path
+    is kept if it exists from the working directory, otherwise each layout in
+    ACOS_PROFILE_CANDIDATES is tried from the skill folder. When nothing
+    exists, the flat candidate is returned so not-enrolled handling is
+    unchanged."""
+    if arg and arg != ACOS_LEGACY_ABOUTME_ARG:
+        return arg
+    if arg and Path(arg).exists():
+        return arg
+    base = Path(skill_dir) if skill_dir else Path(__file__).resolve().parent.parent
+    candidates = [base.joinpath(*parts) for parts in ACOS_PROFILE_CANDIDATES]
+    for cand in candidates:
+        if cand.exists():
+            return str(cand.resolve())
+    return str(candidates[0])
 # --- end acos shared-defaults overlay ---------------------------------------
 
 
@@ -1100,7 +1136,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_plan = sub.add_parser("plan", help="Emit the JQL + fields Claude must fetch via searchJiraIssuesUsingJql.")
-    p_plan.add_argument("--aboutme", default=DEFAULT_ABOUTME_PATH, help="Path to acos-aboutme's state/profile.json")
+    p_plan.add_argument("--aboutme", default=None, help="Path to acos-aboutme's state/profile.json (default: found next to this skill, flat or plugin layout)")
     p_plan.add_argument("--cloud-id", default=None, help="Override the Jira Cloud site hostname; omit to read jira_workspaces.cloud_id from the aboutme profile")
     p_plan.add_argument("--since", default=None, help="Start date YYYY-MM-DD for the optional resolved/delivered-in-range queries (month-retro). Omit both --since and --until to get output identical to before this flag existed.")
     p_plan.add_argument("--until", default=None, help="End date YYYY-MM-DD, paired with --since.")
@@ -1121,7 +1157,7 @@ def main():
     p_col.set_defaults(func=cmd_collect)
 
     p_qa_plan = sub.add_parser("qa-plan",help="Emit the JQL + fields for the Product QA report.")
-    p_qa_plan.add_argument("--aboutme", default=DEFAULT_ABOUTME_PATH, help="Path to acos-aboutme's state/profile.json")
+    p_qa_plan.add_argument("--aboutme", default=None, help="Path to acos-aboutme's state/profile.json (default: found next to this skill, flat or plugin layout)")
     p_qa_plan.add_argument("--cloud-id", default=None, help="Override the Jira Cloud site hostname")
     p_qa_plan.add_argument("--agenda", help="Agenda text file; adds the product_qa_agenda query for its keys")
     p_qa_plan.add_argument("--today", help="Override today's date, YYYY-MM-DD (for testing only)")
@@ -1138,7 +1174,7 @@ def main():
     p_qa.set_defaults(func=cmd_qa_report)
 
     p_aqp = sub.add_parser("archive-qa-plan", help="Emit the query for the Archive QA report.")
-    p_aqp.add_argument("--aboutme", default=DEFAULT_ABOUTME_PATH, help="Path to acos-aboutme's state/profile.json")
+    p_aqp.add_argument("--aboutme", default=None, help="Path to acos-aboutme's state/profile.json (default: found next to this skill, flat or plugin layout)")
     p_aqp.add_argument("--cloud-id", default=None, help="Override the Jira Cloud site hostname")
     p_aqp.set_defaults(func=cmd_archive_qa_plan)
 
@@ -1152,7 +1188,7 @@ def main():
     p_aq.set_defaults(func=cmd_archive_qa_report)
 
     p_sqp = sub.add_parser("support-qa-plan", help="Emit the JQL + fields for the Support QA report.")
-    p_sqp.add_argument("--aboutme", default=DEFAULT_ABOUTME_PATH, help="Path to acos-aboutme's state/profile.json")
+    p_sqp.add_argument("--aboutme", default=None, help="Path to acos-aboutme's state/profile.json (default: found next to this skill, flat or plugin layout)")
     p_sqp.add_argument("--cloud-id", default=None, help="Override the Jira Cloud site hostname")
     p_sqp.add_argument("--today", help="Override today's date, YYYY-MM-DD (for testing only)")
     p_sqp.set_defaults(func=cmd_support_qa_plan)
@@ -1167,7 +1203,7 @@ def main():
     p_sq.set_defaults(func=cmd_support_qa_report)
 
     p_wqp = sub.add_parser("work-qa-plan", help="Emit the JQL + fields for the Work Boards QA report.")
-    p_wqp.add_argument("--aboutme", default=DEFAULT_ABOUTME_PATH, help="Path to acos-aboutme's state/profile.json")
+    p_wqp.add_argument("--aboutme", default=None, help="Path to acos-aboutme's state/profile.json (default: found next to this skill, flat or plugin layout)")
     p_wqp.add_argument("--cloud-id", default=None, help="Override the Jira Cloud site hostname")
     p_wqp.add_argument("--today", help="Override today's date, YYYY-MM-DD (for testing only)")
     p_wqp.set_defaults(func=cmd_work_qa_plan)
@@ -1191,7 +1227,7 @@ def main():
     p_wq.set_defaults(func=cmd_work_qa_report)
 
     p_fp = sub.add_parser("focus-plan", help="Emit the first-stage query for the Personal Focus dashboard.")
-    p_fp.add_argument("--aboutme", default=DEFAULT_ABOUTME_PATH, help="Path to acos-aboutme's state/profile.json")
+    p_fp.add_argument("--aboutme", default=None, help="Path to acos-aboutme's state/profile.json (default: found next to this skill, flat or plugin layout)")
     p_fp.add_argument("--cloud-id", default=None, help="Override the Jira Cloud site hostname")
     p_fp.add_argument("--today", help="Override today's date, YYYY-MM-DD (for testing only)")
     p_fp.set_defaults(func=cmd_focus_plan)
@@ -1212,6 +1248,8 @@ def main():
     p_fr.set_defaults(func=cmd_focus_report)
 
     args = parser.parse_args()
+    if hasattr(args, "aboutme"):
+        args.aboutme = resolve_aboutme_path(args.aboutme)
     args.func(args)
 
 

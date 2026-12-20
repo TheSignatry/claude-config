@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here, newest first.
 
+## 0.5 — 2026-12-20
+
+**Sibling commands no longer pass a fixed profile path.** The acos skills now install as one plugin per skill (`~/.claude/plugins/synced/<id>/<skill>/skills/<skill>/`), so acos-aboutme's profile sits three folders up instead of one. Every instruction passed `--aboutme ../acos-aboutme/state/profile.json`, which found nothing after the move, and each skill ran as if the owner had never enrolled. Found on 20 Dec 2026, when the plugin installs turned out to have empty state folders.
+
+- `main_plan.py`'s orchestration steps drop `--aboutme ../acos-aboutme/state/profile.json` from the calendar and Jira commands; those scripts now find the profile in either layout themselves. `DEFAULT_ABOUTME_PATH` is gone.
+- SKILL.md's config note describes both layouts.
+
 ## 0.4 — 2026-09-24
 
 `CATEGORY_COLORS` is documented as deriving from `signatry-brand-core/reference/tints.md`, the authoritative palette. All eight values are canonical: seven base hexes plus Midnight at 40% for "Capacity unavailable".

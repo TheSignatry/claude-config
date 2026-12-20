@@ -1,8 +1,8 @@
 ---
 name: acos-aboutme
 description: "Shared identity and org-chart profile for the acos skill family (cos, acos-email-sort, acos-jira-analysis, acos-calendar-analysis, and future acos skills) — who's a VIP/Shepherd/executive, who's staff/reports/team, which vendors are trusted partners and what functional area they belong to, which contacts should never be auto-declined or auto-filed, how to sign off an email, which Jira project keys belong to each workspace group, working hours, staff position type, known recurring meeting series, and time-allocation targets. Use when: setting up or updating an acos profile, add a VIP, add a direct report or staff member, add someone to my team, add a partner vendor, tag a functional area, add a protected contact, change my email signoff, who's on my VIP list, add a Jira project to a workspace group, change my Jira upcoming window, edit my QA checks, change my working hours, change my staff position type, add a known meeting series, correct a meeting's category, update acos aboutme, run acos aboutme."
-version: "0.12"
-release_date: "2026-11-15"
+version: "0.13"
+release_date: "2026-12-20"
 ---
 
 ## Context
@@ -93,7 +93,7 @@ python3 scripts/state_backup.py --restore LABEL --skill acos-aboutme
 
 **Take a snapshot before anything that could overwrite an existing profile**: a re-enrollment over a profile that already exists, an acos skill upgrade, or a bulk edit such as replacing a whole list. First-time enrollment has nothing to lose, so it needs no snapshot. Taking one is cheap and needs no permission — just say afterwards that it happened and give the label.
 
-**A person usually has two live copies of this state** — the installed skill folder that actually runs, and a development checkout if they maintain these skills. They drift apart. The tool finds both on its own and keeps them separate inside one snapshot, restoring each file to the copy it came from. `--roots` shows what it found; add another with `--root PATH`.
+**A person usually has two live copies of this state** — the installed skill folder that actually runs, and a development checkout if they maintain these skills. They drift apart. The tool finds installed copies on its own, in both the side-by-side layout (`~/.claude/skills/...`) and the one-plugin-per-skill layout (`~/.claude/plugins/...`), and keeps every copy separate inside one snapshot, restoring each file to the copy it came from. A development checkout is found only when the script runs from inside it, so add it once with `--root PATH`: later snapshots carry every recorded root forward while it still exists. `--roots` shows what it found.
 
 **Restoring is guarded.** It refuses to overwrite a live file whose contents differ from the snapshot unless `--force` is passed, so a restore cannot silently discard a profile rebuilt since. If a recorded location no longer exists, it says so and restores the rest. Use `--list-roots LABEL` and `--from-root` to pull one specific copy when redirecting a restore somewhere new with `--root`.
 
@@ -165,7 +165,7 @@ See `references/profile.example.json` for the personal shape and `references/def
 
 ## For skill authors (how a consuming skill reads this)
 
-This skill exposes two files, read from a sibling skill directory: `../acos-aboutme/state/profile.json` and `../acos-aboutme/references/defaults.json` (adjust the relative depth to wherever skills are actually installed side by side).
+This skill exposes two files, read from a sibling skill directory. Two install layouts exist: flat, where skills sit side by side (`../acos-aboutme/state/profile.json` from a consuming skill), and plugin, one plugin per skill (`../../../acos-aboutme/skills/acos-aboutme/state/profile.json`). The vendored `resolve_aboutme_path()` helper tries both from the consuming skill's own folder, so callers don't pass a path; `references/defaults.json` is always found beside the profile.
 
 **Read both, defaults first.** Every consuming script carries an identical vendored `load_acos_profile()` helper — these skills install independently and import nothing from each other, so the block is duplicated rather than shared, and `lint_skills.py` checks the copies stay byte-identical. It returns `{}` when the profile is absent, so the not-enrolled path below is unchanged; defaults alone must never look like an enrolled profile. A missing or unparseable defaults file degrades to the profile alone rather than raising, so an older install of this skill still works.
 

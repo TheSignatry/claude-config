@@ -1,8 +1,8 @@
 ---
 name: acos-email-sort
 description: "Sorts the owner's Microsoft 365 inbox into the _claude/* Outlook folder taxonomy every morning, drafts polite vendor declines for human review, and never sends anything. Use when: run my morning email sort, sort my inbox, triage my email, process my inbox, run acos-email-sort, morning mail run, file my email, what's in 4_autorespond, 5_draftsToReview, or 6_bulkToReview."
-version: "0.12"
-release_date: "2026-10-13"
+version: "0.13"
+release_date: "2026-12-20"
 ---
 
 ## Context
@@ -13,7 +13,7 @@ Nothing in this skill ever sends an email, creates an Outlook rule, or deletes/t
 
 ## Enrollment (first run only)
 
-Identity/org-chart data — who's a VIP, who's staff, which vendors are trusted partners, which contacts should never be auto-declined, and how to sign off an email — lives in the shared `acos-aboutme` skill, not here. Check for `acos-aboutme/state/profile.json` first (path from `state/config.json`'s `aboutme_profile_path`, default `../acos-aboutme/state/profile.json`):
+Identity/org-chart data — who's a VIP, who's staff, which vendors are trusted partners, which contacts should never be auto-declined, and how to sign off an email — lives in the shared `acos-aboutme` skill, not here. Check for `acos-aboutme/state/profile.json` first (path from `state/config.json`'s `aboutme_profile_path`; when that is unset or still the old `../acos-aboutme/state/profile.json` default, `triage.py` finds the profile next to this skill in either install layout, flat or plugin):
 
 - **If it exists:** this skill reads `vip_senders`, `partner_vendors`, `protected_senders`, and `owner.signoff` straight from it — nothing further to ask about those.
 - **If it doesn't exist:** tell the owner the `acos-aboutme` skill isn't set up yet, and ask whether they'd rather enroll there now (recommended — it's shared across the whole acos family) or just answer the same questions here as a local, standalone fallback for this skill only.
@@ -69,7 +69,7 @@ Serialize the fetched messages to a JSON file (id, subject, bodyPreview, sender,
 
 ## Classify
 
-Run `scripts/triage.py classify --config state/config.json --aboutme <path or omit> --templates references/rejection_templates.yaml --ledger state/ledger.json --messages <file>`. Pass `--aboutme` pointing at `acos-aboutme/state/profile.json` when that file exists; omit it otherwise and the script falls back to this skill's own local config fields. Each result comes back with a `bucket_hint`:
+Run `scripts/triage.py classify --config state/config.json --aboutme <path or omit> --templates references/rejection_templates.yaml --ledger state/ledger.json --messages <file>`. `--aboutme` is optional: without it, `triage.py` uses `aboutme_profile_path` or finds the profile next to this skill, and falls back to this skill's own local config fields when no profile exists. Each result comes back with a `bucket_hint`:
 
 **Actual check order inside `classify_message` (`triage.py`)** — the bullets below are grouped by bucket, not by execution order, so it's easy to misread which check runs first. Both the sensitive and priority scans run unconditionally up front, but the priority scan's result is checked first — so a message matching both (e.g. an `hr_lifecycle_keyword_patterns` "termination" hit that's also personnel-sensitive content) resolves to `bucket_hint: "priority"`, with `sensitive` preserved only as metadata on that result, not as the bucket itself. The real order is: priority scan → sensitive keyword scan → `find_ea_scheduling_delegate` (an explicit ask for the Executive Assistant to schedule) → `find_farewell_note` (a personal goodbye note from someone leaving) → `find_routine_notification` (a meeting reminder, or a routine Rippling payroll/task-tracking ping) → `find_protected_match` (partner-vendor domain or protected-sender email) → `find_internal_or_operational_alert` (the owner's own internal domain, or a known security/service-level alert sender for our own systems) → `is_bulk_or_newsletter` → decline-template match → generic `undetermined`. The one non-obvious consequence: **`find_ea_scheduling_delegate`, `find_farewell_note`, `find_routine_notification`, `find_protected_match`, and `find_internal_or_operational_alert` all run unconditionally, before the bulk-signature check, and each returns immediately on a match** — none is gated on the message already looking like a decline candidate. So any message that mentions the EA alongside scheduling language, reads like a farewell note, matches a routine-notification pattern, comes from a `partner_vendors` domain, the owner's own internal domain, or a listed `operational_alert_senders` address short-circuits straight to `3_delegate`, `7_toBeFiled`, or `2_review` before `is_bulk_or_newsletter` ever runs, even if that message would otherwise clearly match the bulk-mail signature (a `no-reply@` or `marketing@` address, ESP preheader padding, etc.). `find_farewell_note` is checked before `find_internal_or_operational_alert` so an internal sender's farewell note (e.g. a departing intern's own `@thesignatry.com` address) gets the more specific, meaningful reason recorded rather than the generic internal-domain one. `find_routine_notification` is checked before `find_protected_match` for the same reason it needs to be — `rippling.com` and `hubspot.com` are both `partner_vendors`, so without that ordering a routine payroll ping or a HubSpot meeting reminder would be claimed by `protected_contact` first and never reach the routine-notification check at all.
 

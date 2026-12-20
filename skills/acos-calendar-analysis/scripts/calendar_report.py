@@ -147,7 +147,6 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-DEFAULT_ABOUTME_PATH = "../acos-aboutme/state/profile.json"
 
 WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
@@ -388,6 +387,43 @@ def load_acos_profile(aboutme_path):
         except (OSError, ValueError):
             defaults = {}
     return _acos_overlay(defaults, profile)
+
+
+# Where acos-aboutme's profile sits, relative to the consuming skill's own
+# folder (the parent of scripts/). Two install layouts exist side by side:
+#   flat   -- skills as siblings: a repo checkout's skills/, or a Console sync
+#             folder ~/.claude/skills/synced/<id>/<skill>/
+#   plugin -- one plugin per skill: ~/.claude/plugins/synced/<id>/<skill>/
+#             skills/<skill>/, so acos-aboutme is three levels up, not one.
+# The old instructions hardcoded the flat path relative to the working
+# directory, which silently found nothing once skills moved to plugins.
+ACOS_PROFILE_CANDIDATES = (
+    ("..", "acos-aboutme", "state", "profile.json"),
+    ("..", "..", "..", "acos-aboutme", "skills", "acos-aboutme", "state", "profile.json"),
+)
+ACOS_LEGACY_ABOUTME_ARG = "../acos-aboutme/state/profile.json"
+
+
+def resolve_aboutme_path(arg=None, skill_dir=None):
+    """The acos-aboutme profile path to read.
+
+    An explicit path is honoured as given, so a missing one still produces the
+    caller's own not-found message naming it. No path, or the legacy relative
+    default that every SKILL.md used to pass, means "find it": the legacy path
+    is kept if it exists from the working directory, otherwise each layout in
+    ACOS_PROFILE_CANDIDATES is tried from the skill folder. When nothing
+    exists, the flat candidate is returned so not-enrolled handling is
+    unchanged."""
+    if arg and arg != ACOS_LEGACY_ABOUTME_ARG:
+        return arg
+    if arg and Path(arg).exists():
+        return arg
+    base = Path(skill_dir) if skill_dir else Path(__file__).resolve().parent.parent
+    candidates = [base.joinpath(*parts) for parts in ACOS_PROFILE_CANDIDATES]
+    for cand in candidates:
+        if cand.exists():
+            return str(cand.resolve())
+    return str(candidates[0])
 # --- end acos shared-defaults overlay ---------------------------------------
 
 
@@ -1950,7 +1986,7 @@ def main():
     p_plan = sub.add_parser("plan", help="Resolve the period and emit the outlook_calendar_search params to fetch")
     p_plan.add_argument("--period", choices=["day", "week", "month"], required=True)
     p_plan.add_argument("--date", help="Reference date YYYY-MM-DD (default: today). Anchors the resolved day/week/month.")
-    p_plan.add_argument("--aboutme", default=DEFAULT_ABOUTME_PATH, help="Path to acos-aboutme's state/profile.json")
+    p_plan.add_argument("--aboutme", default=None, help="Path to acos-aboutme's state/profile.json (default: found next to this skill, flat or plugin layout)")
     p_plan.set_defaults(func=cmd_plan)
 
     p_report = sub.add_parser("report", help="Classify events and compute the full structured report")
@@ -1965,7 +2001,7 @@ def main():
     p_correct = sub.add_parser(
         "correct",
         help="Sticky correction: create or update a known_meeting_series entry (the one write this skill ever makes)")
-    p_correct.add_argument("--aboutme", default=DEFAULT_ABOUTME_PATH, help="Path to acos-aboutme's state/profile.json")
+    p_correct.add_argument("--aboutme", default=None, help="Path to acos-aboutme's state/profile.json (default: found next to this skill, flat or plugin layout)")
     p_correct.add_argument("--match-pattern", action="append", required=True, dest="match_pattern",
                             help="Lowercase substring checked against the event subject. Repeat for aliases "
                                  "(e.g. --match-pattern 'tech/marketing weekly pow-wow' --match-pattern martech). "
@@ -1984,6 +2020,8 @@ def main():
     p_correct.set_defaults(func=cmd_correct)
 
     args = parser.parse_args()
+    if hasattr(args, "aboutme"):
+        args.aboutme = resolve_aboutme_path(args.aboutme)
     args.func(args)
 
 

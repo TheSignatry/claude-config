@@ -20,14 +20,17 @@ Two roots, not one
 ------------------
 The same person usually has two live copies of this state:
 
-  * the installed skills tree, e.g. ~/.claude/skills/synced/<id>/acos-aboutme/
-    -- this is what actually runs, and what a re-sync can overwrite; and
+  * the installed skills, either side by side in a Console sync folder
+    (~/.claude/skills/synced/<id>/acos-aboutme/) or one plugin per skill
+    (~/.claude/plugins/synced/<id>/acos-aboutme/skills/acos-aboutme/) --
+    this is what actually runs, and what a re-sync can overwrite; and
   * a development checkout, e.g. <repo>/skills/acos-aboutme/
 
 They drift apart, so backing up only one silently loses the other. This script
 discovers every acos family root it can see and snapshots all of them, keeping
 each root's files separate in the snapshot and restoring them to the root they
-came from.
+came from. A root passed once with --root is remembered through the snapshot
+manifests and included on later runs while it still exists.
 
 This file ships with the acos-aboutme skill, so it is available wherever the
 skill is installed -- not only in the source repository.
@@ -109,7 +112,43 @@ def family_roots(extra: list[str] | None = None) -> list[Path]:
                 if marker.is_dir():
                     add(marker.parent)
 
+    # Plugin installs put each skill in its own plugin:
+    # ~/.claude/plugins/synced/<id>/<skill>/skills/<skill>/. Every acos skill is
+    # then its own root (a skills/ folder holding one acos-* directory), so
+    # match every acos skill, not only acos-aboutme, or email-sort's ledger
+    # would go unsaved.
+    plugins_home = Path.home() / ".claude" / "plugins"
+    if plugins_home.is_dir():
+        for pattern in ("*/*/acos-*/skills/acos-*", "*/acos-*/skills/acos-*"):
+            for marker in plugins_home.glob(pattern):
+                if marker.is_dir():
+                    add(marker.parent)
+
+    # Roots recorded by earlier snapshots. A development checkout is only found
+    # automatically when the script runs from inside it, so a root added once
+    # with --root (or seen on an earlier run) is carried forward while it still
+    # exists, instead of silently dropping out of later snapshots.
+    for root in previous_roots():
+        add(root)
+
     return found
+
+
+def previous_roots() -> list[Path]:
+    """Roots listed in every readable snapshot manifest, oldest first."""
+    if not BACKUP_ROOT.is_dir():
+        return []
+    roots: list[Path] = []
+    for snap in sorted(p for p in BACKUP_ROOT.iterdir() if p.is_dir()):
+        try:
+            manifest = json.loads((snap / MANIFEST_NAME).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for path in (manifest.get("roots") or {}).values():
+            cand = Path(path)
+            if cand not in roots:
+                roots.append(cand)
+    return roots
 
 
 def state_files(root: Path) -> list[Path]:

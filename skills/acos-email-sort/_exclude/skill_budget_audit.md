@@ -5,24 +5,24 @@
 | Skill Section | Lines | Tokens | Notes |
 |---|---|---|---|
 | Description (frontmatter) | 1 | 93 | Always loaded, every skill, every turn (FYI — length/quality governed by lint) |
-| Body (`SKILL.md`) | 166 | 11,139 | Loaded whenever this skill triggers |
-| Deferred (`reference/`, `scripts/`, `assets/`) | 1,778 | 23,015 | Loaded only if `SKILL.md` points Claude to it (4 files) |
-| **Total** | **1,945** | **34,247** | Worst case if everything is read |
+| Body (`SKILL.md`) | 166 | 11,177 | Loaded whenever this skill triggers |
+| Deferred (`reference/`, `scripts/`, `assets/`) | 1,815 | 23,496 | Loaded only if `SKILL.md` points Claude to it (4 files) |
+| **Total** | **1,982** | **34,766** | Worst case if everything is read |
 
 ## Comparison
 
 **Deferred usage:** `deferred-alternatives` — All four deferred files are consumed by scripts/triage.py, not by Claude. The script is executed; references/defaults.json, config.example.json and rejection_templates.yaml are opened by that script at runtime. A normal sort run reads none of them into context, so charging the full 91 KB to a typical call overstates it substantially.
 
-`acos-email-sort`'s typical-call footprint is 4.44x the Signatry median (26,599 vs 5,995 tokens across 17 skills) **[OUTLIER]**.
+`acos-email-sort`'s typical-call footprint is 4.52x the Signatry median (27,118 vs 5,995 tokens across 17 skills) **[OUTLIER]**.
 
 | | Skill Typical Call | Skill Worst Case | Signatry Median | Benchmark |
 |---|---|---|---|---|
-| Lines | 1,484 | 1,945 | 253 | 501 |
-| Tokens | 26,599 | 34,247 | 5,995 | 8,100 |
+| Lines | 1,521 | 1,982 | 253 | 501 |
+| Tokens | 27,118 | 34,766 | 5,995 | 8,100 |
 
 ## Version Delta
 
-No version change since the last recorded snapshot (v0.12, recorded 2026-11-04).
+Compared to the last recorded version (v0.12, released 2026-10-13): total lines **+37 (+1.9%)**, total tokens **+519 (+1.5%)**.
 
 ## Findings
 
