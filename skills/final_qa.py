@@ -25,10 +25,14 @@ every skill's data is in hand:
      passing suite that skipped tests shows PASS* and adds a warning.
      tests/ itself never ships -- package_skill.py excludes it.
   7. For each plugin under plugins/ (next to skills/): lint_skills.py's
-     plugin checks (IT15 scan, fixture names) and its tests/ suite, as a
-     plugins/{name} row of the same table and summary. Plugins aren't
-     budget-audited, packaged, or in README's skill table, so those columns
-     show n/a. A finding or failure there is BLOCKING too.
+     plugin checks (IT15 scan, fixture names, manifest, layout, each
+     skill's SKILL.md), its tests/ suite, and, if it passes lint, a
+     package_plugin.py build, as a plugins/{name} row of the same table and
+     summary. The build here doesn't refuse uncommitted changes, since this
+     pass runs before the commit; it notes them instead. Build the zip you
+     upload with package_plugin.py itself, from the commit. Plugins aren't
+     budget-audited or in README's skill table, so Budget shows n/a. A
+     finding or failure there is BLOCKING too.
 
 This does NOT check org-instructions/ (that needs an actual regenerate-
 and-diff, not a static comparison) or whether README's prose descriptions
@@ -66,6 +70,7 @@ from skill_budget_audit import (
     typical_total_for,
     write_report,
 )
+from package_plugin import build_plugin_zip, check_plugin_zip, uncommitted_changes
 from package_skill import build_zip
 
 README_SLUG_RE = re.compile(r"`([a-z0-9\-]+)`")
@@ -172,6 +177,31 @@ def run_package_phase(skill_dirs, lint_results, budget_index):
         else:
             note = f"stale {previous_version}->{version}, refreshed"
         results[name] = {"status": "packaged", "note": note}
+    return results
+
+
+def run_plugin_package_phase(plugin_dirs, lint_results):
+    """Packages every plugin that passes lint, returning {"plugins/{name}": {"status",
+    "note"/"reason"}} like run_package_phase. Writes plugins/{name}/{name}-{version}.zip,
+    replacing older ones, and notes uncommitted changes rather than refusing them."""
+    results = {}
+    for plugin_dir in plugin_dirs:
+        key = f"plugins/{plugin_dir.name}"
+        if any(s in (SEVERITY_ERROR, SEVERITY_CRITICAL) for s, _ in lint_results.get(key, [])):
+            results[key] = {"status": "skipped", "reason": "failed lint"}
+            continue
+        manifest = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        out_path = plugin_dir / f"{manifest['name']}-{manifest['version']}.zip"
+        for old in plugin_dir.glob(f"{manifest['name']}-*.zip"):
+            old.unlink()
+        build_plugin_zip(plugin_dir, out_path)
+        problems = check_plugin_zip(out_path, plugin_dir.name)
+        if problems:
+            out_path.unlink()
+            results[key] = {"status": "skipped", "reason": f"zip check failed: {problems[0]}"}
+            continue
+        dirty = " (uncommitted changes)" if uncommitted_changes(plugin_dir) else ""
+        results[key] = {"status": "packaged", "note": f"packaged {out_path.name}{dirty}"}
     return results
 
 
@@ -340,6 +370,7 @@ def main():
     for plugin_dir in plugin_dirs:
         lint_results[f"plugins/{plugin_dir.name}"] = lint_plugin(plugin_dir, root)
     test_results.update({f"plugins/{name}": result for name, result in run_test_phase(plugin_dirs).items()})
+    package_results.update(run_plugin_package_phase(plugin_dirs, lint_results))
     names = [d.name for d in skill_dirs] + [f"plugins/{d.name}" for d in plugin_dirs]
 
     print_summary(names, lint_results, budget_results, package_results, deferred_gap_issues, readme_issues,

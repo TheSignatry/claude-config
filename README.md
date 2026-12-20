@@ -84,15 +84,22 @@ the only safety net for that state.
 
 ### Plugins (`plugins/`)
 
-Claude Code plugins. They sit outside `skills/`, so the skill tooling below
-doesn't audit or package them. `lint_skills.py` and `final_qa.py` do run the
-IT15 Restricted-data scan and the test-fixture name check over each plugin, and
-`final_qa.py` runs each plugin's `tests/`. Plugins follow the same version
-convention as skills: flat `version` and `release_date` in each SKILL.md, moving
-with the version in `.claude-plugin/plugin.json`, and one
-`_exclude/CHANGELOG.md` at the plugin root.
+Claude Code plugins, uploaded to the claude.ai organization as one zip each.
+`lint_skills.py` checks each plugin: the IT15 Restricted-data scan, the
+test-fixture name check, the manifest (kebab-case name matching the folder,
+no reserved prefix, `version`, and `metadata.release_date`), the layout (no
+top-level `bin/`, which claude.ai rejects; every `${CLAUDE_PLUGIN_ROOT}` path
+in `hooks/hooks.json` exists), a root `_exclude/CHANGELOG.md`, and each
+skill's SKILL.md. `package_plugin.py` builds the upload zip, and `final_qa.py`
+runs each plugin's `tests/` and packages it. Plugins aren't budget-audited.
+Plugins follow the same version convention as skills, as one unit: `version`
+in `.claude-plugin/plugin.json` and in each SKILL.md, the release date as
+`metadata.release_date` in plugin.json (custom top-level manifest keys are
+dropped at load) and flat `release_date` in each SKILL.md, and one
+`_exclude/CHANGELOG.md` at the plugin root. A plugin's name is its permanent
+identity in the org: renaming one after upload makes a second plugin.
 
-- [`plugins/jira-workflow/`](plugins/jira-workflow/): two Claude Code skills that
+- [`plugins/eng-jira-workflow/`](plugins/eng-jira-workflow/): two Claude Code skills that
   draft Jira ticket updates into a review queue for a person to approve. Its
   README covers setup, building the upload zip, updating, and uninstalling.
 
@@ -138,6 +145,14 @@ with the version in `.claude-plugin/plugin.json`, and one
   wrapping folder), refusing to package if the skill fails
   `lint_skills.py` with an ERROR or CRITICAL finding. `_exclude/`, `tests/`,
   and runtime `state/` never go into the zip.
+- **`skills/package_plugin.py`** — packages one plugin under `plugins/` into
+  `plugins/{name}/{name}-{version}.zip`, with `.claude-plugin/plugin.json` at
+  the zip root. It refuses a plugin that fails lint or has uncommitted changes
+  (every uploaded version stays in the org's history, so the zip must match a
+  commit), runs `claude plugin validate` when the CLI is installed, zips only
+  tracked files minus `tests/`, `_exclude/`, and the other `package_skill.py`
+  exclusions, then checks the zip and prints its listing and SHA-256.
+  `--dry-run` builds and checks it in a temporary folder.
 - **`skills/pseudonymize_fixtures.py`** — rewrites test fixtures built from
   real connector data so they carry no real names or wording while keeping
   every property the code under test depends on (sort order, word counts,
@@ -161,6 +176,12 @@ python3 skills/package_skill.py signatry-style
 
 # Preview what would be packaged without writing the zip
 python3 skills/package_skill.py signatry-style --dry-run
+
+# Package a plugin from a clean commit (writes plugins/{name}/{name}-{version}.zip)
+python3 skills/package_plugin.py eng-jira-workflow
+
+# Build and check a plugin zip without keeping it (allowed with uncommitted changes)
+python3 skills/package_plugin.py eng-jira-workflow --dry-run
 
 # Advisory: how much of a skill's context/token budget it uses, and how to trim it
 python3 skills/skill_budget_audit.py signatry-style

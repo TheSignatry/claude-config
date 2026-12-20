@@ -219,6 +219,8 @@ __marimo__/
 
 # Packaged skill artifacts (built by skills/package_skill.py)
 skills/*/*.zip
+# Packaged plugin artifacts (built by skills/package_plugin.py)
+plugins/*/*.zip
 
 # Runtime state for every skill — per-user working data, never committed.
 # acos-aboutme holds the identity profile (real names/emails of staff, VIPs,

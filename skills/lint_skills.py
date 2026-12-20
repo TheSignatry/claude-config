@@ -706,11 +706,176 @@ def discover_plugins(skills_root):
     return sorted(d for d in plugins.iterdir() if d.is_dir() and not d.name.startswith("."))
 
 
-def lint_plugin(plugin_dir, skills_root):
-    """The Restricted-data scan (IT15) of every UTF-8 file in a plugin, and the
-    fixture-name check on its tests/, with the profile from skills_root."""
+PLUGIN_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+PLUGIN_RESERVED_PREFIXES = ("claude-", "anthropic-", "anthropics-", "cc-plugin-")
+PLUGIN_RESERVED_NAMES = {"claude", "anthropic", "claude-code"}
+# Top-level plugin.json keys Claude Code documents. Anything else is dropped at load and
+# makes `claude plugin validate` warn, so a custom field belongs under "metadata".
+PLUGIN_MANIFEST_KEYS = {
+    "$schema", "name", "version", "description", "author", "license", "displayName", "homepage",
+    "repository", "keywords", "metadata", "defaultEnabled", "dependencies", "userConfig",
+    "experimental", "commands", "agents", "skills", "hooks", "mcpServers", "lspServers",
+    "outputStyles", "workflows", "themes", "monitors", "channels",
+}
+# SKILL.md keys known to pass an org plugin upload. The skill-upload docs allow only the
+# first six; version and release_date pass because every acos plugin synced from the org
+# carries them. Add a key here once an upload has accepted it.
+PLUGIN_SKILL_UPLOAD_PROVEN_KEYS = {
+    "name", "description", "license", "compatibility", "metadata", "allowed-tools",
+    "version", "release_date",
+}
+PLUGIN_ROOT_VAR_RE = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\s\"'\\]+)")
+# A path a plugin skill names, optionally through a sibling skill: references/x.md or
+# ../other-skill/references/x.md. Both resolve from the skill's own folder.
+PLUGIN_SKILL_PATH_RE = re.compile(r"(?<![\w./-])((?:\.\./[A-Za-z0-9_\-]+/)?(references|assets|scripts)/[A-Za-z0-9_\-./]+\.\w+)")
+
+
+def read_plugin_manifest(plugin_dir):
+    """(manifest dict or None, issues) for plugin_dir/.claude-plugin/plugin.json."""
+    path = plugin_dir / ".claude-plugin" / "plugin.json"
+    if not path.is_file():
+        return None, [(SEVERITY_ERROR, f"plugins/{plugin_dir.name}: no .claude-plugin/plugin.json")]
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return None, [(SEVERITY_ERROR, f"plugins/{plugin_dir.name}/.claude-plugin/plugin.json: not valid JSON ({error})")]
+    if not isinstance(manifest, dict):
+        return None, [(SEVERITY_ERROR, f"plugins/{plugin_dir.name}/.claude-plugin/plugin.json: not a JSON object")]
+    return manifest, []
+
+
+def check_plugin_manifest(plugin_dir, manifest):
+    """The manifest's name, version, release date, and keys, as the org upload needs them."""
+    where = f"plugins/{plugin_dir.name}/.claude-plugin/plugin.json"
+    issues = []
+    name = manifest.get("name")
+    if not isinstance(name, str) or not PLUGIN_NAME_RE.match(name):
+        issues.append((SEVERITY_ERROR, f"{where}: 'name' must be a kebab-case string"))
+    else:
+        if name != plugin_dir.name:
+            issues.append((SEVERITY_ERROR, f"{where}: name '{name}' does not match folder '{plugin_dir.name}'"))
+        if name in PLUGIN_RESERVED_NAMES or name.startswith(PLUGIN_RESERVED_PREFIXES):
+            issues.append((SEVERITY_ERROR, f"{where}: name '{name}' is reserved by Anthropic"))
+    if not isinstance(manifest.get("version"), str) or not manifest["version"]:
+        issues.append((SEVERITY_ERROR, f"{where}: missing 'version'"))
+    release_date = (manifest.get("metadata") or {}).get("release_date") if isinstance(manifest.get("metadata"), dict) else None
+    if not isinstance(release_date, str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", release_date):
+        issues.append((SEVERITY_ERROR, f"{where}: missing metadata.release_date (YYYY-MM-DD)"))
+    for key in sorted(set(manifest) - PLUGIN_MANIFEST_KEYS):
+        issues.append((SEVERITY_WARNING, f"{where}: unknown top-level key '{key}' is dropped at load; "
+                                         "put custom fields under 'metadata'"))
+    extra = sorted(p.name for p in (plugin_dir / ".claude-plugin").iterdir()
+                   if p.name not in ("plugin.json", "marketplace.json"))
+    if extra:
+        issues.append((SEVERITY_WARNING, f"plugins/{plugin_dir.name}/.claude-plugin/ holds {extra}; "
+                                         "only the manifest belongs there"))
+    return issues
+
+
+def check_plugin_layout(plugin_dir):
+    """A top-level bin/ makes claude.ai reject the plugin, and every
+    ${CLAUDE_PLUGIN_ROOT} path in hooks/hooks.json must exist."""
+    issues = []
+    if (plugin_dir / "bin").exists():
+        issues.append((SEVERITY_ERROR, f"plugins/{plugin_dir.name}/bin/: claude.ai rejects a plugin with a "
+                                       "top-level bin/ folder; use scripts/"))
+    hooks = plugin_dir / "hooks" / "hooks.json"
+    if hooks.is_file():
+        text = hooks.read_text(encoding="utf-8", errors="replace")
+        try:
+            json.loads(text)
+        except json.JSONDecodeError as error:
+            issues.append((SEVERITY_ERROR, f"plugins/{plugin_dir.name}/hooks/hooks.json: not valid JSON ({error})"))
+        for match in PLUGIN_ROOT_VAR_RE.finditer(text):
+            if not (plugin_dir / match.group(1)).exists():
+                issues.append((SEVERITY_ERROR, f"plugins/{plugin_dir.name}/hooks/hooks.json: "
+                                               f"{match.group(1)} does not exist"))
+    return issues
+
+
+def check_plugin_skill_paths(md_path, text, skill_dir):
+    """check_markdown_links for a skill inside a plugin, where a skill may name a sibling
+    skill's file as ../sibling/references/x.md. A missing references/ file is an ERROR;
+    a missing assets/ or scripts/ path is a WARNING, as in check_markdown_links."""
+    label = md_path.relative_to(skill_dir.parent.parent.parent)
+    issues = []
+    for match in MD_LINK_RE.finditer(text):
+        target = match.group(1)
+        if SCHEME_RE.match(target) or target.startswith("#"):
+            continue
+        if not (md_path.parent / target.split("#", 1)[0]).resolve().exists():
+            issues.append((SEVERITY_ERROR, f"plugins/{label}: broken link -> {target}"))
+    for match in PLUGIN_SKILL_PATH_RE.finditer(text):
+        ref, kind = match.group(1), match.group(2)
+        if (skill_dir / ref).resolve().exists():
+            continue
+        severity = SEVERITY_ERROR if kind == "references" else SEVERITY_WARNING
+        issues.append((severity, f"plugins/{label}: names '{ref}', which does not exist"))
+    return issues
+
+
+def lint_plugin_skill(skill_dir, schema, manifest):
+    """lint_skill's SKILL.md checks for one skill inside a plugin, minus the per-skill
+    changelog (a plugin keeps one at its root), plus the plugin's version agreement and a
+    warning for frontmatter keys no org upload has accepted yet."""
+    skill_md = skill_dir / "SKILL.md"
+    label = f"plugins/{skill_dir.parent.parent.name}/skills/{skill_dir.name}/SKILL.md"
+    if not skill_md.is_file():
+        return [(SEVERITY_ERROR, f"{label}: missing")]
+    issues = []
+    text = skill_md.read_text(encoding="utf-8", errors="replace")
+    frontmatter, parse_error = parse_frontmatter(text)
+    if parse_error:
+        return [(SEVERITY_ERROR, f"{label}: {parse_error}")]
+    for err in validate_schema(frontmatter, schema):
+        issues.append((SEVERITY_ERROR, f"{label}: {err}"))
+    issues.extend(check_no_nested_metadata(frontmatter, label))
+    if frontmatter.get("name") not in (None, skill_dir.name):
+        issues.append((SEVERITY_WARNING, f"{label}: frontmatter name '{frontmatter.get('name')}' "
+                                         f"does not match directory '{skill_dir.name}'"))
+    if isinstance(frontmatter.get("description"), str):
+        issues.extend((SEVERITY_WARNING, f"{label}: {w}") for w in check_description_quality(frontmatter["description"]))
+    if manifest is not None:
+        if frontmatter.get("version") != manifest.get("version"):
+            issues.append((SEVERITY_ERROR, f"{label}: version {frontmatter.get('version')!r} does not match "
+                                           f"plugin.json's {manifest.get('version')!r}"))
+        plugin_date = (manifest.get("metadata") or {}).get("release_date") if isinstance(manifest.get("metadata"), dict) else None
+        if plugin_date and frontmatter.get("release_date") != plugin_date:
+            issues.append((SEVERITY_ERROR, f"{label}: release_date {frontmatter.get('release_date')!r} does not "
+                                           f"match plugin.json's metadata.release_date {plugin_date!r}"))
+    for key in sorted(set(frontmatter) - PLUGIN_SKILL_UPLOAD_PROVEN_KEYS):
+        issues.append((SEVERITY_WARNING, f"{label}: frontmatter key '{key}' hasn't been through an org plugin "
+                                         "upload yet; confirm the upload accepts it, then add it to "
+                                         "PLUGIN_SKILL_UPLOAD_PROVEN_KEYS in lint_skills.py"))
+    issues.extend(check_plugin_skill_paths(skill_md, text, skill_dir))
+    issues.extend(check_no_inline_changelog(skill_md, text, skill_dir))
+    for ref_md in sorted(skill_dir.glob("references/*.md")):
+        issues.extend(check_plugin_skill_paths(ref_md, ref_md.read_text(encoding="utf-8", errors="replace"), skill_dir))
+    issues.extend(check_no_shipped_state(skill_dir))
+    return issues
+
+
+def load_skill_schema():
+    return json.loads((Path(__file__).parent.parent / "schemas" / "skill-schema.json").read_text(encoding="utf-8"))
+
+
+def lint_plugin(plugin_dir, skills_root, schema=None):
+    """Everything a plugin must pass before it is packaged: the Restricted-data scan (IT15)
+    of every UTF-8 file, the fixture-name check on its tests/ (with the profile from
+    skills_root), its manifest and layout, its root _exclude/CHANGELOG.md, and each
+    skill's SKILL.md."""
+    schema = schema or load_skill_schema()
     issues = scan_files(plugin_dir, prefix="plugins/")
     issues.extend(check_fixture_names(plugin_dir, skills_root / "acos-aboutme" / "state" / "profile.json"))
+    issues.extend(check_changelog_exists(plugin_dir))
+    manifest, manifest_issues = read_plugin_manifest(plugin_dir)
+    issues.extend(manifest_issues)
+    if manifest is not None:
+        issues.extend(check_plugin_manifest(plugin_dir, manifest))
+    issues.extend(check_plugin_layout(plugin_dir))
+    skills_dir = plugin_dir / "skills"
+    for skill_dir in sorted(d for d in skills_dir.iterdir() if d.is_dir()) if skills_dir.is_dir() else []:
+        issues.extend(lint_plugin_skill(skill_dir, schema, manifest))
     return issues
 
 

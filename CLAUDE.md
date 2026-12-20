@@ -18,6 +18,11 @@ this file covers agent-specific operating conventions instead of repeating it.
 3. `python3 skills/package_skill.py {skill-slug}` — packages for upload;
    refuses if lint fails.
 
+For a plugin under `plugins/`, step 1 is the same (lint covers plugins),
+step 2 doesn't apply, and step 3 is `python3 skills/package_plugin.py
+{plugin-name}` after committing: it refuses uncommitted changes, so the
+uploaded zip always matches a commit. Run `--dry-run` before then.
+
 ## Final QA pass (before commit + PR)
 
 Run this whenever the user asks for a "final QA pass" (typically right
@@ -32,8 +37,10 @@ come first because the judgment checks below consume their output:
    deferred content but no `skills/deferred_usage.json` entry, and a
    skill whose frontmatter `version`/`release_date` don't match
    `README.md`'s table. It also runs every skill's `tests/` suite, and
-   lints and tests each plugin under `plugins/`, as `plugins/{name}` rows
-   of the same table.
+   lints, tests, and packages each plugin under `plugins/`, as
+   `plugins/{name}` rows of the same table (that build notes uncommitted
+   changes rather than refusing them; build the zip to upload with
+   `package_plugin.py` from the commit).
    Investigate anything under `BLOCKING` before doing anything else. It
    means an IT15 CRITICAL finding, a schema/changelog-standard ERROR, or
    a failing test suite somewhere.
@@ -74,16 +81,17 @@ come first because the judgment checks below consume their output:
   `signatry-brand-core` v1.1 or `signatry-pptx-brand` v2.5 for examples of
   a single entry covering a whole trim/cleanup pass, not a blow-by-blow.
 - A plugin under `plugins/` follows the same rule as one unit: its
-  `.claude-plugin/plugin.json` version and every SKILL.md `version` and
-  `release_date` move together, with one `_exclude/CHANGELOG.md` at the
-  plugin root (its `tests/test_versions.py` checks they agree).
+  `.claude-plugin/plugin.json` `version` and `metadata.release_date` and
+  every SKILL.md `version` and `release_date` move together, with one
+  `_exclude/CHANGELOG.md` at the plugin root (lint and its
+  `tests/test_versions.py` check they agree).
 - "Development note" / provenance-style prose in a `SKILL.md` body (e.g.
   "confirmed with Ben, July 2026") can usually move to that skill's
   `CHANGELOG.md`, provided the operational fact stays put and the edit
   doesn't turn the remaining sentence into a fragment — judge each instance
   individually, don't mechanically strip every date/name mention.
 
-## Testing the meta-tooling itself (`lint_skills.py`, `skill_budget_audit.py`, `package_skill.py`)
+## Testing the meta-tooling itself (`lint_skills.py`, `skill_budget_audit.py`, `package_skill.py`, `package_plugin.py`)
 
 - Never test a change to these scripts destructively against the real
   `/skills` tree. Build a throwaway fixture skill under the scratchpad
