@@ -3,7 +3,8 @@
 // row is decided and finished here: approve, reject, edit wording, copy and mark posted, and,
 // through the viewer's own Atlassian connector, verify a posted comment, create a new ticket
 // and its links, apply field edits, and make the status move. It posts a comment only when
-// the viewer's switch (meta/prefs) is on and they click Apply now on a plan that says so.
+// the viewer's switch (meta/prefs) is on and they click Apply now on a plan that says so,
+// or to finish a post a click already started, whatever the switch says by then.
 // Shared and Jira data is set with textContent only.
 {
 const DATA = JSON.parse(document.getElementById('page-data').textContent);

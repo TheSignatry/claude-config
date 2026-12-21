@@ -5,8 +5,9 @@ The queue lives in the queue page's artifact db, which only the owner can read o
 The page is where every row is decided and finished: the user approves, rejects, edits,
 and marks comments posted there, and the page makes the other changes in Jira through
 their own Atlassian connector. It posts a comment only when the user's own switch on the
-page is on and they click Apply now on a plan that names the post; otherwise they post it
-by hand. Nothing here talks to Jira or to the db: Claude runs the db reads and writes this
+page is on and they click Apply now on a plan that names the post, or to finish a post
+a click already started, whatever the switch says by then; otherwise they post it by
+hand. Nothing here talks to Jira or to the db: Claude runs the db reads and writes this
 script prints.
 
   jira_queue.py check < drafts.json               refuse drafts the page couldn't finish
@@ -31,8 +32,8 @@ The db (one writer per document):
                   "item_updated": the draft's drafted stamp, "at", and optionally
                   "comment" (edited wording), "comment_only", "comment_id", "result",
                   "notes", "reason" (failed), "created_key", "before", and while the page
-                  posts a comment, "posting", "posting_at" (the first try's time), and
-                  "posting_tab" (the tab that claimed the post)}.
+                  posts a comment, "posting_at" (the first try's time), "claimed_at"
+                  (the latest claim's), and "posting_tab" (the tab that claimed it)}.
   meta/next      Claude. {"value": next row number}.
   meta/config    Claude. {"site", "base", "projects": {"PROJ": {"flow": [...]}}, "hash"}. The
                  connector's name is in the page itself (render), so it is set in one place.
@@ -45,7 +46,7 @@ The db (one writer per document):
 
 A row's state comes from its decision: none is pending; approve on a comment row is
 waiting for the user to post, or for the page to post it on their click; done is posted;
-reject, rejected; failed, failed; applying, interrupted (or, with "posting", the page
+reject, rejected; failed, failed; applying, interrupted (or, with "posting_at", the page
 posting it, which waits for nobody, so it is not listed as to post). A decision whose
 item_updated isn't the draft's drafted stamp is stale: the draft changed after it, and
 the page asks for a new decision.
@@ -61,12 +62,14 @@ an approved one) checks first for the user's own comment (as Mark posted does) a
 it if found. Approve and post saves nothing until Apply now, as with a row that has no
 comment: the row stays pending, and its approval, Comment only included, is saved as
 Apply now claims the post. Otherwise Apply now claims the post for its tab (the row read
-fresh from the server, the claim read back), looks once more, posts the approved wording
-as markdown through addOrEditJiraIssueComment, never with a commentId, and saves the new
-comment's id before any other change. A retry of a post that did not finish never posts again when any
-comment of the user's has appeared on the ticket since the first try; it asks the user to
-pick. A comment with an @Name stays by hand, since posted as markdown it would notify
-nobody. Mark posted never posts.
+fresh from the server, refused while another tab's claim is under 2 minutes old, the claim
+read back), uses a comment another tab or device has already recorded, looks once more,
+posts the approved wording as markdown through addOrEditJiraIssueComment, never with a
+commentId, and saves the new comment's id before any other change. A retry after the
+comment's id was saved uses that id. A retry of a post that did not finish never posts
+again when any comment of the user's has appeared on the ticket since the first try; it
+asks the user to pick. A comment with an @Name stays by hand, since posted as markdown it
+would notify nobody. Mark posted never posts.
 Mark posted finds the user's own comment on the ticket: made no earlier than 2 minutes
 before the row was queued, sharing at least 80% of the words in the two texts together,
 and not already recorded for another row; with several matches the user picks one. For
