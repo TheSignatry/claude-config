@@ -1,6 +1,6 @@
 # eng-jira-workflow
 
-Two Claude Code skills that keep Jira tickets in step with the work on them. Claude drafts the updates into a private review page, the Jira update queue, and stops there. On that page the person approves, rejects, or edits each one and posts the comments by hand; the page then checks each post and makes the approved status moves, field edits, and new tickets through their own Atlassian connector.
+Two Claude Code skills that keep Jira tickets in step with the work on them. Claude drafts the updates into a private review page, the Jira update queue, and stops there. On that page the person approves, rejects, or edits each one and posts the comments by hand, or turns on the page's "Post approved comments for me" switch and lets the page post each approved comment when they click Apply now; the page then checks each post and makes the approved status moves, field edits, and new tickets through their own Atlassian connector. The switch is per person and starts off, and a comment with an @mention always stays by hand, since posted by the page it would notify nobody.
 
 - `skills/jira-ticket-flow`: drafts ticket updates at fixed moments (work started, plan agreed, progress, a question for a teammate, a decision, split, blocked, done), queues them on the review page, records what the page finished in plan notes, and runs a drift check across Jira, GitHub, and plan notes.
 - `skills/jira-pr-sync`: drafts a comment and a forward status move for each pull request that opened, merged, or closed.

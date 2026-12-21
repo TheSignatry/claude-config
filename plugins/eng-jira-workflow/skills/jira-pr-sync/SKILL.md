@@ -1,6 +1,6 @@
 ---
 name: jira-pr-sync
-description: "Bring Jira tickets up to date with recent GitHub pull requests. Finds PRs opened, merged, or closed in the user's repos (default: last 14 days), matches each to its ticket by the key in the PR title or branch, and drafts a short comment per new PR event plus a forward status move, queued on the Jira update queue page, where the user decides and finishes each row: they post comments by hand, and the page checks each post and makes the status move. Claude writes nothing to Jira and asks for no approval in chat. Safe to re-run: events already noted on a ticket are skipped. Use when the user asks to update, sync, or catch up Jira with their PRs, says their tickets are stale or behind, asks which tickets need a status change after a merge or release, or wants PR links posted to tickets, even if they don't say 'sync'."
+description: "Bring Jira tickets up to date with recent GitHub pull requests. Finds PRs opened, merged, or closed in the user's repos (default: last 14 days), matches each to its ticket by the key in the PR title or branch, and drafts a short comment per new PR event plus a forward status move, queued on the Jira update queue page, where the user decides and finishes each row: they post comments by hand, or let the page post them with its switch on, and the page checks each post and makes the status move. Claude writes nothing to Jira and asks for no approval in chat. Safe to re-run: events already noted on a ticket are skipped. Use when the user asks to update, sync, or catch up Jira with their PRs, says their tickets are stale or behind, asks which tickets need a status change after a merge or release, or wants PR links posted to tickets, even if they don't say 'sync'."
 version: "0.1.0"
 release_date: "2026-12-14"
 argument-hint: "[--since YYYY-MM-DD | --days N] [--all] [--dry-run] [REPO ...]"
@@ -29,7 +29,7 @@ If invoked with `--help` or `-h` alone, print the Usage block and stop.
 
 ## Rules
 
-1. **Claude only queues; the user decides and finishes every row on the queue page.** Comments and transitions are visible to the whole team (IT14 Policy 1: a person reviews AI output before it goes out). The user posts each comment by hand; the page then checks it is on the ticket and makes the transition on the user's click. Claude never posts a comment, makes a transition, or asks for an approval in chat. `--dry-run` queues nothing and stops at Step 4.
+1. **Claude only queues; the user decides and finishes every row on the queue page.** Comments and transitions are visible to the whole team (IT14 Policy 1: a person reviews AI output before it goes out). The user posts each comment by hand, or, with the page's switch on, the page posts it on their click; the page then checks it is on the ticket and makes the transition on the user's click. Claude never posts a comment, makes a transition, or asks for an approval in chat. `--dry-run` queues nothing and stops at Step 4.
 2. **Read-only toward GitHub and git.** `gh` reads only. No comments, labels, or edits on PRs, and no git operations in the repos.
 3. **Status only moves forward** along the project's `flow` in the settings file. A ticket whose status is not in its `flow` (Blocked, Canceled, ARCHIVED, Template) or is in the Done category never changes status; it can still get a comment. Never pick a transition the ticket's workflow doesn't offer.
 4. **State only what the PR shows.** A comment names the PR, its event, the branch, and what the PR says it changes. No claims about testing, deploys, or outcomes the PR doesn't state, and no invented figures.
@@ -107,7 +107,7 @@ List the ticket's comments with `listJiraIssueComments`, newest first (`orderBy:
 
 Skip recorded events. That's what makes re-runs safe.
 
-A ticket whose pr-sync row the user has already approved on the queue page is waiting for them to post its comment. The queue keeps that row (`prepare` reports it as `kept_decided`) and doesn't add another: list it under "Waiting for you to post" in the report. Its newer events are picked up on the first run after that comment is posted.
+A ticket whose pr-sync row the user has already approved on the queue page is waiting for its comment to be posted, by them or by the page. The queue keeps that row (`prepare` reports it as `kept_decided`) and doesn't add another: list it under "Waiting for you to post" in the report. Its newer events are picked up on the first run after that comment is posted.
 
 Fold the ticket's remaining events into one comment, one line each, ordered by `at`:
 
@@ -118,7 +118,7 @@ PR [example-web#28](https://github.com/example-org/example-web/pull/28) opened a
 
 - Verbs: `opened against`, `merged into`, `closed without merging`. Add "(still a draft)" when `draft` is true.
 - After the colon, put the PR title, trimmed of the ticket key and written as a plain lowercase phrase. Add one short sentence from `summary` only when the title alone wouldn't tell a teammate what changed.
-- Plain words, no emojis, no headings, no @mentions, no sign-off. Write it in Markdown; the user pastes it into Jira's editor.
+- Plain words, no emojis, no headings, no @mentions, no sign-off. Write it in Markdown; the user pastes it into Jira's editor, or the page posts it as Markdown.
 
 A ticket gets a row when it has a new comment, a status move, or both.
 

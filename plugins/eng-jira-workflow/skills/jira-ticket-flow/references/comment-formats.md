@@ -12,7 +12,7 @@ Options we see: (optional) the likely answers and what each would mean.
 Drafted with AI assistance (Claude Code) and reviewed by {name}.
 ```
 
-Write `@Full Name` as plain text. The queue page reminds the user, beside Copy comment, to delete it after pasting and type `@` to pick the person from Jira's list, or they won't be notified.
+Write `@Full Name` as plain text. The queue page reminds the user, beside Copy comment, to delete it after pasting and type `@` to pick the person from Jira's list, or they won't be notified. For the same reason the page never posts a comment with an `@Name` itself, even with its switch on.
 
 ## Decision
 
