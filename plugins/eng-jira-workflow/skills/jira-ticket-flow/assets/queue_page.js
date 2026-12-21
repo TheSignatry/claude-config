@@ -128,7 +128,9 @@ function postable(id) {
   return !!(jira && text && !MENTION.test(text));
 }
 
+// A pending row's tick counts before it is saved: Apply now saves it with the approval.
 function commentOnly(id) {
+  if (state(id) === 'pending') return !!onlyBox.get(id);
   const d = decided.get(id);
   return !!(d && state(id) !== 'stale' && d.comment_only);
 }
@@ -167,7 +169,8 @@ function changeText(id) {
 function section(id) {
   const s = state(id);
   if (CLOSED.includes(s)) return 'log';
-  if ((s === 'approve' || s === 'applying') && commentOf(id)) return 'to-post';
+  // A comment the page is posting waits for nobody, so it stays out of "to post".
+  if ((s === 'approve' || s === 'applying') && commentOf(id) && !(decided.get(id) || {}).posting) return 'to-post';
   return 'review';
 }
 
@@ -371,7 +374,7 @@ function fieldDetails(d) {
 function build(card, id) {
   const row = rows.get(id), d = drafts.get(id) || {};
   const s = state(id);
-  const only = s === 'pending' ? !!onlyBox.get(id) : commentOnly(id);
+  const only = commentOnly(id);
   const flags = d.flags || [];
   card.className = 'item' + (flags.length ? ' flagged' : '') + (s !== 'pending' && s !== 'loading' ? ' done' : '')
     + (busyIds.has(id) ? ' busy' : '');
@@ -454,7 +457,7 @@ function controls(id, s) {
     row.appendChild(button('Reject', () => save(id, 'reject')));
     if (has && hasOther(id)) {
       const tick = el('input', {type: 'checkbox', checked: !!onlyBox.get(id)});
-      tick.addEventListener('change', () => { onlyBox.set(id, !!tick.checked); paintAll(); });
+      tick.addEventListener('change', () => { onlyBox.set(id, !!tick.checked); plans.delete(id); paintAll(); });  // a check made before the tick no longer holds
       box.appendChild(el('label', {className: 'only'}, [tick, el('span', {textContent: ' Comment only: skip the status move and field edits'})]));
     }
     return box;
@@ -561,9 +564,10 @@ function approveEdited(id, value) {
   return save(id, 'approve', extra);
 }
 
-// Saved first, so the check reads the approval, Comment only included, like Mark posted does.
-async function approveAndPost(id) {
-  if (await save(id, 'approve', onlyBox.get(id) ? {comment_only: true} : {})) await prepare(id, {post: true});
+// Nothing is saved yet, as with Approve and apply in Jira: the row stays pending, the check
+// shows what Apply now will do, and Apply now records the approval as it claims the post.
+function approveAndPost(id) {
+  return prepare(id, {post: true});
 }
 
 function closeFailed(id) {
@@ -1007,7 +1011,8 @@ async function applyTicket(id, spec, plan) {
 // Claims a post for this tab: under the row's lease, the row read fresh from the server,
 // refused while another tab's claim is under two minutes old, then this tab's claim written
 // and read back. So two tabs or devices never both post one row. The first try's time is
-// kept for a later retry.
+// kept for a later retry. A row still pending (Approve and post in Jira) has no decision
+// saved yet; the claim is its approval, with Comment only if ticked.
 async function claimPost(id) {
   const ref = db.doc('choices/' + id);
   const busyElsewhere = 'Another tab or device is posting this row. Wait a minute, then reload.';
@@ -1015,10 +1020,12 @@ async function claimPost(id) {
   const snap = await ref.get();
   if (snap.metadata && snap.metadata.fromCache) { setError(id, 'Could not read this row from the server. Try again in a moment.'); return false; }
   const live = (snap.exists && snap.data()) || {};
-  if (!['approve', 'applying'].includes(live.action) || live.item_updated !== (rows.get(id) || {}).drafted) { setError(id, DRAFT_CHANGED); return false; }
+  const fresh = !snap.exists && state(id) === 'pending';
+  if (!fresh && (!['approve', 'applying'].includes(live.action) || live.item_updated !== (rows.get(id) || {}).drafted)) { setError(id, DRAFT_CHANGED); return false; }
+  const only = commentOnly(id) ? {comment_only: true} : {};
   const age = Date.now() - Date.parse(live.posting_at || 0);
   if (live.action === 'applying' && live.posting_tab && live.posting_tab !== TAB && age < 120000) { stop(id, busyElsewhere); return false; }
-  if (!(await save(id, 'applying', {posting: true, posting_at: live.posting_at || new Date().toISOString(), posting_tab: TAB}))) return false;
+  if (!(await save(id, 'applying', {...only, posting: true, posting_at: live.posting_at || new Date().toISOString(), posting_tab: TAB}))) return false;
   const back = await ref.get();
   if ((back.metadata && back.metadata.fromCache) || ((back.exists && back.data()) || {}).posting_tab !== TAB) { stop(id, busyElsewhere); return false; }
   return true;
@@ -1064,6 +1071,7 @@ async function applyNow(id) {
     // Saved first, as in applyTicket, with the values being replaced kept as an undo copy.
     const extra = {before: fp.before};
     if (plan.commentId) extra.comment_id = plan.commentId;
+    if (commentOnly(id)) extra.comment_only = true;  // a pending row's tick, saved with its approval
     if (!(await save(id, 'applying', extra))) return;
     busy(id, true);
     const notes = postedNow ? ['posted the comment'] : plan.commentId ? ['comment found on the ticket'] : [];

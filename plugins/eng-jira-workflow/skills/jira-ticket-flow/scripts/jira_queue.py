@@ -45,9 +45,10 @@ The db (one writer per document):
 
 A row's state comes from its decision: none is pending; approve on a comment row is
 waiting for the user to post, or for the page to post it on their click; done is posted;
-reject, rejected; failed, failed; applying, interrupted. A decision whose item_updated
-isn't the draft's drafted stamp is stale: the draft changed after it, and the page asks
-for a new decision.
+reject, rejected; failed, failed; applying, interrupted (or, with "posting", the page
+posting it, which waits for nobody, so it is not listed as to post). A decision whose
+item_updated isn't the draft's drafted stamp is stale: the draft changed after it, and
+the page asks for a new decision.
 
 What the page does in Jira, on the user's clicks only. Before any write it re-reads the
 ticket, so the rules hold as of the click: status moves only forward along the project's
@@ -55,12 +56,14 @@ flow, never out of Blocked, Canceled, ARCHIVED, or a Done-category status, and s
 else's ticket gets no move or field edit. A field edit is made only while the field still
 holds its base (its value when drafted); one already holding the approved value is
 skipped; a description Jira returns as HTML (images, mentions, panels) stops the row.
-With the switch on, "Approve and post in Jira" or "Post it for me" checks first for the
-user's own comment (as Mark posted does) and records it if found. Otherwise Apply now
-claims the post for its tab (the row read fresh from the server, the claim read back),
-looks once more, posts the approved wording as markdown through
-addOrEditJiraIssueComment, never with a commentId, and saves the new comment's id before
-any other change. A retry of a post that did not finish never posts again when any
+With the switch on, "Approve and post in Jira" (on a pending row) or "Post it for me" (on
+an approved one) checks first for the user's own comment (as Mark posted does) and records
+it if found. Approve and post saves nothing until Apply now, as with a row that has no
+comment: the row stays pending, and its approval, Comment only included, is saved as
+Apply now claims the post. Otherwise Apply now claims the post for its tab (the row read
+fresh from the server, the claim read back), looks once more, posts the approved wording
+as markdown through addOrEditJiraIssueComment, never with a commentId, and saves the new
+comment's id before any other change. A retry of a post that did not finish never posts again when any
 comment of the user's has appeared on the ticket since the first try; it asks the user to
 pick. A comment with an @Name stays by hand, since posted as markdown it would notify
 nobody. Mark posted never posts.
