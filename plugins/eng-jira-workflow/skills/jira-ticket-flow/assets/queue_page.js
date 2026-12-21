@@ -28,7 +28,7 @@ const ENTER_MS = 700;  // the longest entrance animation in queue_page.css
 const HALTED = ['Blocked', 'Canceled', 'ARCHIVED'];
 const ACTIONS = ['approve', 'reject', 'applying', 'done', 'failed'];
 const CLOSED = ['done', 'reject', 'failed'];  // a row in one of these leaves for the log
-const CARRY = ['comment', 'comment_only', 'comment_id', 'created_key', 'posting', 'posting_at', 'posting_tab'];  // kept as a row moves from approve to done
+const CARRY = ['comment', 'comment_only', 'comment_id', 'created_key', 'posting_at', 'claimed_at', 'posting_tab'];  // kept as a row moves from approve to done
 const LEASE_MS = 5000;         // the db lease on a claim; it ends on its own
 const CLAIM_MS = 120000;       // another tab's claim younger than this is a post in progress
 const LOOKBACK_MS = 60000;     // a retry counts the viewer's comments from this long before the first try
@@ -39,6 +39,7 @@ const MENTION = /(^|\s)@[A-Z]/;
 const NEW_KEY = /^NEW-\d+$/;
 let config = null;
 let prefs = {};  // meta/prefs: the viewer's own page settings; the page is its only writer
+let prefsError = '';  // why the switch didn't save, kept in dbnote until it saves
 const TAB = Math.random().toString(36).slice(2, 12);  // names this tab when it claims a post
 let db = null;
 let jira = null;
@@ -174,7 +175,7 @@ function section(id) {
   const s = state(id);
   if (CLOSED.includes(s)) return 'log';
   // A comment the page is posting waits for nobody, so it stays out of "to post".
-  if ((s === 'approve' || s === 'applying') && commentOf(id) && !(decided.get(id) || {}).posting) return 'to-post';
+  if ((s === 'approve' || s === 'applying') && commentOf(id) && !(decided.get(id) || {}).posting_at) return 'to-post';
   return 'review';
 }
 
@@ -273,7 +274,7 @@ function counts(ids, logged) {
   if (!db) return;
   if (!config) note.textContent = 'Loading the queue.';
   else if (!jira) note.textContent = jiraMissing || `Connect ${SERVER} in claude.ai Settings, Connectors to finish rows here. Approvals and rejections still save.`;
-  else note.textContent = '';
+  else note.textContent = prefsError;
 }
 
 // Pending, unflagged rows that Approve alone moves on: comments, and with no connector any row.
@@ -420,6 +421,7 @@ function build(card, id) {
     parts.push(enter(el('div', {className: 'confirm'}, [
       el('p', {textContent: 'Apply now will:'}),
       el('ul', {}, plan.lines.map(t => el('li', {textContent: t}))),
+      plan.plan && plan.plan.post ? el('p', {className: 'hint', textContent: 'No Restricted data (IT15): no account numbers, government IDs, health details, or credentials. Apply now posts the comment shown, under your account.'}) : null,
       el('div', {className: 'row'}, [button('Apply now', () => applyNow(id), 'go'), button('Cancel', () => { plans.delete(id); paintAll(); })]),
     ]), plan.at));
   }
@@ -475,7 +477,7 @@ function controls(id, s) {
     if (has) {
       const d = decided.get(id);
       decidedBox(`Approved${typeof d.comment === 'string' ? ' with your wording' : ''}${d.comment_only ? ', comment only' : ''}. `
-        + (canPost(id) ? 'Post it for me posts it in Jira under your account, or copy it, post it yourself, then click Mark posted.' : 'Copy the comment, post it in Jira, then click Mark posted.'));
+        + (canPost(id) ? 'Click Post it for me to post it in Jira under your account. Or copy it, post it yourself, and click Mark posted.' : 'Copy the comment, post it in Jira, then click Mark posted.'));
       if (canPost(id)) row.appendChild(button('Post it for me', () => prepare(id, {post: true}), 'go'));
       // A pasted @Name is plain text in Jira; only a mention picked from Jira's list notifies anyone.
       if (MENTION.test(commentOf(id))) box.appendChild(el('p', {className: 'hint', textContent: "Before posting, delete each @Name and type @ to pick the person from Jira's list, or they won't be notified."}));
@@ -493,7 +495,7 @@ function controls(id, s) {
     return box;
   }
   if (s === 'applying') {
-    decidedBox(decided.get(id).posting && !decided.get(id).comment_id
+    decidedBox(decided.get(id).posting_at && !decided.get(id).comment_id
       ? 'Posting the comment did not finish, or is running now. Try again looks for it on the ticket first, so it is never posted twice. If you close this as failed, check the ticket: the comment may already be there.'
       : 'Applying in Jira did not finish, or is running now. Try again re-reads the ticket before changing anything.');
     row.appendChild(jiraButton('Try again', 'go'));
@@ -851,7 +853,8 @@ async function lease(ref, holder) {
 
 // The page acts in Jira only while meta/render names it or an older render. It claims the
 // slot when it is newer, under the lease and after reading the slot again, so a tab left on
-// an older render refuses. Never judged or claimed from a cache.
+// an older render refuses. Never judged or claimed from a cache. Returns '' when this page
+// may act, else why not.
 async function current() {
   const ref = db.doc('meta/render');
   const liveRender = async () => {
@@ -859,14 +862,17 @@ async function current() {
     if (snap.metadata && snap.metadata.fromCache) return null;
     return snap.exists ? String((snap.data() || {}).id || '') : '';
   };
-  const newer = live => live === null || (live !== DATA.render_id && renderTime(live) >= renderTime(DATA.render_id));
+  const newer = live => live !== DATA.render_id && renderTime(live) >= renderTime(DATA.render_id);
   let live = await liveRender();
-  if (live === DATA.render_id) return true;
-  if (newer(live) || !(await lease(ref, DATA.render_id))) return false;
+  if (live === DATA.render_id) return '';
+  if (live === null) return UNREAD;
+  if (newer(live)) return OUT_OF_DATE;
+  if (!(await lease(ref, DATA.render_id))) return RENDER_BUSY;
   live = await liveRender();
-  if (newer(live)) return false;
+  if (live === null) return UNREAD;
+  if (newer(live)) return OUT_OF_DATE;
   if (live !== DATA.render_id) await ref.set({id: DATA.render_id});
-  return true;
+  return '';
 }
 
 function jiraError(err, write) {
@@ -882,6 +888,8 @@ function jiraError(err, write) {
 }
 
 const OUT_OF_DATE = 'This page is older than the latest version, so it can\'t act in Jira. Reload it.';
+const UNREAD = 'Could not read this page\'s version from the server, so it won\'t act in Jira yet. Try again in a moment.';
+const RENDER_BUSY = 'Another open copy of this page is taking its turn to act in Jira. Try again in a moment.';
 const DRAFT_CHANGED = 'This draft changed after you checked it. Check it again.';
 const BUSY_ELSEWHERE = 'Another tab or device is posting this row. Wait a minute, then reload.';
 const manyMine = key => `More than one of your comments on ${key} matches this row. Pick the one you posted for it.`;
@@ -920,16 +928,18 @@ async function prepareTicket(id, spec) {
 
 // What Apply now does with the row's comment: {commentId} records one, {post} posts it, and
 // {stop} says why neither can (wait: true when it only needs the user, with no Close as
-// failed). Posting is asked for by its own buttons, or carried by a post that did not
-// finish; Mark posted never posts.
+// failed). A comment this row already posted or recorded is used by its saved id, so a
+// retry after a later step failed never searches for it again. Posting is asked for by its
+// own buttons, or carried by a post that did not finish; Mark posted never posts.
 async function commentPlan(id, spec, myId, opts) {
-  const d = decided.get(id) || {};
-  const unfinished = !!(d.posting && !d.comment_id);
+  const d = (state(id) !== 'stale' && decided.get(id)) || {};
+  if (d.comment_id) return {commentId: String(d.comment_id), lines: [`Record your comment on ${spec.key} as posted.`]};
+  const unfinished = !!d.posting_at;
   const wantPost = !!(opts && opts.post) || unfinished;
   if (wantPost && !postable(id)) return {stop: 'This comment can\'t be posted from here. Copy it, post it in Jira yourself, then click Mark posted.', wait: true};
   let hits = await findComment(id, spec, myId);
   let loose = false;
-  if (!hits.length && unfinished && d.posting_at) {
+  if (!hits.length && unfinished) {
     hits = await findSince(id, spec, myId, Date.parse(d.posting_at) - LOOKBACK_MS);
     loose = hits.length > 0;
   }
@@ -960,7 +970,8 @@ async function prepare(id, opts) {
   setError(id, '');
   plans.delete(id);
   try {
-    if (!(await current())) return setError(id, OUT_OF_DATE);
+    const why = await current();
+    if (why) return setError(id, why);
     const myId = await whoAmI();
     let lines = [];
     let plan;
@@ -1035,31 +1046,39 @@ async function applyTicket(id, spec, plan) {
 
 // Claims a post for this tab: under the row's lease, the row read fresh from the server,
 // refused while another tab's claim is under CLAIM_MS old, then this tab's claim written and
-// read back. So two tabs or devices never both post one row. The first try's time is kept
-// for a later retry. A row still pending (Approve and post in Jira) has no decision saved
-// yet; the claim is its approval, with Comment only if ticked.
+// read back. So two tabs or devices never both post one row. Each claim is timed on its own
+// (claimed_at); the first try's time (posting_at) is kept for a retry's lookup. The claim is
+// written over the fresh read, so it keeps what another device saved, and a comment another
+// device already posted is used instead of claimed. A row still pending (Approve and post in
+// Jira) has no decision saved yet; the claim is its approval, with Comment only if ticked.
+// Returns null when refused (having said why), {commentId} when it is already posted, else {}.
 async function claimPost(id) {
   const ref = db.doc('choices/' + id);
-  if (!(await lease(ref, TAB))) { stop(id, BUSY_ELSEWHERE); return false; }
+  if (!(await lease(ref, TAB))) { setError(id, BUSY_ELSEWHERE); return null; }
   const snap = await ref.get();
-  if (snap.metadata && snap.metadata.fromCache) { setError(id, 'Could not read this row from the server. Try again in a moment.'); return false; }
+  if (snap.metadata && snap.metadata.fromCache) { setError(id, 'Could not read this row from the server. Try again in a moment.'); return null; }
   const live = (snap.exists && snap.data()) || {};
   const fresh = !snap.exists && state(id) === 'pending';
-  if (!fresh && (!['approve', 'applying'].includes(live.action) || live.item_updated !== (rows.get(id) || {}).drafted)) { setError(id, DRAFT_CHANGED); return false; }
+  if (!fresh && (!['approve', 'applying'].includes(live.action) || live.item_updated !== (rows.get(id) || {}).drafted)) { setError(id, DRAFT_CHANGED); return null; }
+  if (live.comment_id) { decided.set(id, live); return {commentId: String(live.comment_id)}; }
   const only = commentOnly(id) ? {comment_only: true} : {};
-  const age = Date.now() - Date.parse(live.posting_at || 0);
-  if (live.action === 'applying' && live.posting_tab && live.posting_tab !== TAB && age < CLAIM_MS) { stop(id, BUSY_ELSEWHERE); return false; }
-  if (!(await save(id, 'applying', {...only, posting: true, posting_at: live.posting_at || new Date().toISOString(), posting_tab: TAB}))) return false;
+  const age = Date.now() - Date.parse(live.claimed_at || live.posting_at || 0);
+  if (live.action === 'applying' && live.posting_tab && live.posting_tab !== TAB && age < CLAIM_MS) { setError(id, BUSY_ELSEWHERE); return null; }
+  if (snap.exists) decided.set(id, live);  // save() builds on this tab's copy; the fresh read replaces it
+  const now = new Date().toISOString();
+  if (!(await save(id, 'applying', {...only, posting_at: live.posting_at || now, claimed_at: now, posting_tab: TAB}))) return null;
   const back = await ref.get();
-  if ((back.metadata && back.metadata.fromCache) || ((back.exists && back.data()) || {}).posting_tab !== TAB) { stop(id, BUSY_ELSEWHERE); return false; }
-  return true;
+  if ((back.metadata && back.metadata.fromCache) || ((back.exists && back.data()) || {}).posting_tab !== TAB) { setError(id, BUSY_ELSEWHERE); return null; }
+  return {};
 }
 
-// Posts the row's comment under this tab's claim, unless another tab, or a hand post, put it
-// on the ticket since the check. Returns {commentId, posted}, {stop, choices} when the row
-// can't go on, or null when the claim was refused.
+// Posts the row's comment under this tab's claim, unless it is there already: recorded by
+// another tab or device, or put on the ticket since the check. Returns {commentId, posted},
+// {stop, choices} when the row can't go on, or null when the claim was refused.
 async function postComment(id, spec, myId) {
-  if (!(await claimPost(id))) return null;
+  const claim = await claimPost(id);
+  if (!claim) return null;
+  if (claim.commentId) return {commentId: claim.commentId, posted: false};
   busy(id, true);
   const again = await findComment(id, spec, myId);
   if (again.length > 1) return {stop: manyMine(spec.key), choices: again};
@@ -1083,7 +1102,8 @@ async function applyNow(id) {
   setError(id, '');
   phase(id, 'Making the change in Jira');
   try {
-    if (!(await current())) return setError(id, OUT_OF_DATE);
+    const why = await current();
+    if (why) return setError(id, why);
     if (spec.new_ticket) return await applyTicket(id, spec, plan);
     const myId = await whoAmI();
     const issue = await readIssue(spec.key, spec);
@@ -1147,8 +1167,9 @@ postSwitch.addEventListener('change', async () => {
   try {
     await db.doc('meta/prefs').set({...prefs, post_comments: on});
     prefs = {...prefs, post_comments: on};
+    prefsError = '';
   } catch (err) {
-    note.textContent = 'Could not save the switch. Try again.';
+    prefsError = 'Could not save the switch. Try again.';
   }
   paintAll();
 });
