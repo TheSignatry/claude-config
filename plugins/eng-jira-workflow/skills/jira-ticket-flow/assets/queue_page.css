@@ -87,9 +87,9 @@ button:focus-visible,textarea:focus-visible,.linkbtn:focus-visible{outline:3px s
 @media(max-width:600px){.item{grid-template-columns:44px minmax(0,1fr);gap:10px}.num{font-size:28px}.logo{height:36px}
   .counts .tile{padding:10px 10px;font-size:14px}.counts b{font-size:24px}}
 .switch{font-size:15px;white-space:nowrap}
-.switch input{width:18px;height:18px;vertical-align:-3px;margin:0 6px 0 0}
 .only{display:block;margin:10px 0 0;font-size:15px}
-.only input{width:18px;height:18px;vertical-align:-3px}
+.switch input,.only input{width:18px;height:18px;vertical-align:-3px}
+.switch input{margin:0 6px 0 0}
 /* Entrances. enter() in the script sets a negative delay so a repaint continues an animation. */
 .item.enter{animation:rise .45s cubic-bezier(.2,.7,.2,1) both}
 .confirm.enter,.err.enter{animation:open .3s ease-out both}

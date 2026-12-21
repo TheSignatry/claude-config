@@ -100,11 +100,10 @@ function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP'], links
       if (reads[tool]) return {payload: reads[tool](input)};
       writes.push({tool, input});
       if (tool === 'transitionJiraIssue' && failMoves > 0) { failMoves--; throw {code: 'tool_error', message: 'Transition refused.'}; }
-      if (tool === 'addOrEditJiraIssueComment' && postFails > 0) { postFails--; throw new Error('dropped'); }
       if (tool === 'addOrEditJiraIssueComment') {
+        if (postFails > 0) { postFails--; throw new Error('dropped'); }
         const id = `c${nextComment++}`;
-        const t = tickets[input.issueIdOrKey];
-        (t.comments ||= []).unshift({id, body: input.commentBody, created: new Date().toISOString(), author: {accountId: ME}});
+        (tickets[input.issueIdOrKey].comments ||= []).unshift(posted(id, input.commentBody, new Date().toISOString()));
         return {payload: postAnswer ? {commentId: id} : {}};
       }
       if (tool === 'createJiraIssue') {
@@ -173,8 +172,8 @@ async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = n
   return {ids, db, jira, clipboard};
 }
 
-const card = (page, id) => page.ids['to-post'].find(e => e.tagName === 'ARTICLE' && e.dataset.id === String(id))
-  || page.ids['review'].find(e => e.tagName === 'ARTICLE' && e.dataset.id === String(id));
+const article = (page, name, id) => page.ids[name].find(e => e.tagName === 'ARTICLE' && e.dataset.id === String(id));
+const card = (page, id) => article(page, 'to-post', id) || article(page, 'review', id);
 // An exact label first, so "Approve" is never "Approve and post in Jira"; else the label's start.
 const btn = (root, label) => root.find(e => e.tagName === 'BUTTON' && e.textContent === label)
   || root.find(e => e.tagName === 'BUTTON' && e.textContent.startsWith(label));
@@ -183,6 +182,11 @@ async function click(root, label) {
   assert.ok(b, `no button "${label}" in: ${root.allText.replace(/\s+/g, ' ').slice(0, 300)}`);
   assert.ok(!b.disabled, `button "${label}" is disabled`);
   b.fire('click');
+  await settle();
+}
+async function toggle(input, on) {
+  input.checked = on;
+  input.fire('change');
   await settle();
 }
 
@@ -782,7 +786,8 @@ const WORDS = 'Work started in repo on branch tt1.';
 const postPage = (jira, extra = {}) => load({jira, postOn: true, rows: {1: row(1, 'TT-1')},
   drafts: {1: draft(1, {comment: WORDS, status_from: 'To Do', status_to: 'In Progress'})}, ...extra});
 const posts = jira => jira.writes.filter(w => w.tool === 'addOrEditJiraIssueComment');
-const inSection = (page, name, id) => !!page.ids[name].find(e => e.tagName === 'ARTICLE' && e.dataset.id === String(id));
+const inSection = (page, name, id) => !!article(page, name, id);
+const otherTab = extra => ({id: 1, item_updated: 'd1', action: 'applying', posting_tab: 'other-tab', ...extra});
 
 test('switch off: no post button, and nothing is posted', async () => {
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
@@ -801,8 +806,7 @@ test('a switch that does not save says so, and the message stays', async () => {
   const page = await postPage(jira, {postOn: false});
   const doc = page.db.doc;
   page.db.doc = path => ({...doc(path), ...(path === 'meta/prefs' ? {set: async () => { throw new Error('refused'); }} : {})});
-  page.ids['post-switch'].checked = true;
-  page.ids['post-switch'].fire('change'); await settle();
+  await toggle(page.ids['post-switch'], true);
   assert.match(page.ids.dbnote.textContent, /Could not save the switch/);
   page.db.emit('rows'); await settle();
   assert.match(page.ids.dbnote.textContent, /Could not save the switch/, 'a repaint keeps it');
@@ -812,8 +816,7 @@ test('a switch that does not save says so, and the message stays', async () => {
 test('the switch saves to meta/prefs and shows the post buttons', async () => {
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
   const page = await postPage(jira, {postOn: false});
-  page.ids['post-switch'].checked = true;
-  page.ids['post-switch'].fire('change'); await settle();
+  await toggle(page.ids['post-switch'], true);
   assert.deepEqual(page.db.store.meta.prefs, {post_comments: true});
   assert.ok(btn(card(page, 1), 'Approve and post in Jira'));
 });
@@ -855,8 +858,7 @@ test('approve and post, then the switch off: the check is dropped and nothing po
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
   const page = await postPage(jira);
   await click(card(page, 1), 'Approve and post in Jira');
-  page.ids['post-switch'].checked = false;
-  page.ids['post-switch'].fire('change'); await settle();
+  await toggle(page.ids['post-switch'], false);
   assert.equal(btn(card(page, 1), 'Apply now'), null);
   assert.equal(btn(card(page, 1), 'Approve and post in Jira'), null);
   assert.deepEqual(jira.writes, []);
@@ -955,8 +957,7 @@ test('a lost answer, then Try again: no second post, and the row asks to pick', 
 test('comment only, ticked, with approve and post: only the comment is written', async () => {
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
   const page = await postPage(jira);
-  const tick = card(page, 1).find(e => e.tagName === 'INPUT');
-  tick.checked = true; tick.fire('change'); await settle();
+  await toggle(card(page, 1).find(e => e.tagName === 'INPUT'), true);
   await click(card(page, 1), 'Approve and post in Jira');
   assert.doesNotMatch(card(page, 1).allText, /Move TT-1/);
   await click(card(page, 1), 'Apply now');
@@ -967,8 +968,7 @@ test('comment only, ticked, with approve and post: only the comment is written',
 test('comment only, ticked, already posted by hand: recorded with Comment only', async () => {
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', comments: [posted('77', WORDS)]}}});
   const page = await postPage(jira);
-  const tick = card(page, 1).find(e => e.tagName === 'INPUT');
-  tick.checked = true; tick.fire('change'); await settle();
+  await toggle(card(page, 1).find(e => e.tagName === 'INPUT'), true);
   await click(card(page, 1), 'Approve and post in Jira');
   await click(card(page, 1), 'Apply now');
   assert.deepEqual(jira.writes, []);
@@ -982,8 +982,7 @@ test('changing Comment only after the check drops the check', async () => {
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
   const page = await postPage(jira);
   await click(card(page, 1), 'Approve and post in Jira');
-  const tick = card(page, 1).find(e => e.tagName === 'INPUT');
-  tick.checked = true; tick.fire('change'); await settle();
+  await toggle(card(page, 1).find(e => e.tagName === 'INPUT'), true);
   assert.equal(btn(card(page, 1), 'Apply now'), null);
   assert.deepEqual(jira.writes, []);
 });
@@ -1008,8 +1007,7 @@ test('another tab posting the row: Apply now refuses and posts nothing', async (
   const page = await postPage(jira);
   await click(card(page, 1), 'Approve and post in Jira');
   // Another tab claims the post after this one's check.
-  page.db.store.choices[1] = {id: 1, item_updated: 'd1', action: 'applying',
-    posting_at: new Date().toISOString(), posting_tab: 'other-tab'};
+  page.db.store.choices[1] = otherTab({posting_at: new Date().toISOString()});
   await click(card(page, 1), 'Apply now');
   assert.match(card(page, 1).allText, /Another tab or device is posting this row/);
   assert.deepEqual(jira.writes, []);
@@ -1028,8 +1026,7 @@ test('a fresh claim from another tab refuses, however old the first try', async 
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
   const page = await postPage(jira);
   await click(card(page, 1), 'Approve and post in Jira');
-  page.db.store.choices[1] = {id: 1, item_updated: 'd1', action: 'applying', posting_tab: 'other-tab',
-    posting_at: new Date(Date.now() - 600000).toISOString(), claimed_at: new Date().toISOString()};
+  page.db.store.choices[1] = otherTab({posting_at: new Date(Date.now() - 600000).toISOString(), claimed_at: new Date().toISOString()});
   await click(card(page, 1), 'Apply now');
   assert.match(card(page, 1).allText, /Another tab or device is posting this row/);
   assert.equal(btn(card(page, 1), 'Close as failed'), null, 'waiting is not failing');
@@ -1041,7 +1038,7 @@ test('a stale claim from another tab is taken over and timed afresh', async () =
   const page = await postPage(jira);
   await click(card(page, 1), 'Approve and post in Jira');
   const old = new Date(Date.now() - 600000).toISOString();
-  page.db.store.choices[1] = {id: 1, item_updated: 'd1', action: 'applying', posting_tab: 'other-tab', posting_at: old, claimed_at: old};
+  page.db.store.choices[1] = otherTab({posting_at: old, claimed_at: old});
   await click(card(page, 1), 'Apply now');
   assert.equal(posts(jira).length, 1);
   const d = page.db.store.choices[1];
@@ -1055,8 +1052,7 @@ test('a comment another device already posted is used, not posted again', async 
   const page = await postPage(jira);
   await click(card(page, 1), 'Approve and post in Jira');
   // Saved by another device after this tab's check; this tab has not seen it yet.
-  page.db.store.choices[1] = {id: 1, item_updated: 'd1', action: 'applying', posting_tab: 'other-tab',
-    posting_at: new Date().toISOString(), claimed_at: new Date().toISOString(), comment_id: 'c42'};
+  page.db.store.choices[1] = otherTab({posting_at: new Date().toISOString(), claimed_at: new Date().toISOString(), comment_id: 'c42'});
   await click(card(page, 1), 'Apply now');
   assert.deepEqual(jira.writes.map(w => w.tool), ['transitionJiraIssue']);
   assert.equal(page.db.store.choices[1].comment_id, 'c42');

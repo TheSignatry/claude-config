@@ -128,6 +128,11 @@ function canPost(id) {
   return !!prefs.post_comments && postable(id);
 }
 
+// The row has started a post: its claim or a retry of it.
+function posting(id) {
+  return !!(decided.get(id) || {}).posting_at;
+}
+
 // What a retry of an interrupted post needs, whatever the switch says now.
 function postable(id) {
   const text = commentOf(id);
@@ -176,7 +181,7 @@ function section(id) {
   const s = state(id);
   if (CLOSED.includes(s)) return 'log';
   // A comment the page is posting waits for nobody, so it stays out of "to post".
-  if ((s === 'approve' || s === 'applying') && commentOf(id) && !(decided.get(id) || {}).posting_at) return 'to-post';
+  if ((s === 'approve' || s === 'applying') && commentOf(id) && !posting(id)) return 'to-post';
   return 'review';
 }
 
@@ -409,10 +414,7 @@ function build(card, id) {
     parts.push(controls(id, s));
   }
   if (busyIds.has(id)) parts.push(el('p', {className: 'working', attrs: {role: 'status'}, textContent: (phases.get(id) || 'Saving') + '…'}));
-  if (plans.has(id) && !sameDraft(id, plans.get(id).drafted)) { plans.delete(id); setError(id, DRAFT_CHANGED); }
-  // The switch turned off since the check: a post not yet started is dropped. A started one
-  // (posting_at) is finished whatever the switch says.
-  if (plans.has(id) && (plans.get(id).plan || {}).post && !prefs.post_comments && !(decided.get(id) || {}).posting_at) plans.delete(id);
+  const plan = livePlan(id);
   const err = errors.get(id);
   if (err) {
     parts.push(enter(el('p', {className: 'err', attrs: {role: 'alert'}, textContent: err.text}), err.at));
@@ -420,7 +422,6 @@ function build(card, id) {
       button(`Use the comment from ${stamp(c.created)}: ${c.text.slice(0, 80)}`, () => { picks.set(id, c.id); prepare(id); }))));
     if (err.close) parts.push(el('div', {className: 'row'}, [button('Close as failed', () => closeFailed(id))]));
   }
-  const plan = plans.get(id);
   if (plan) {
     parts.push(enter(el('div', {className: 'confirm'}, [
       el('p', {textContent: 'Apply now will:'}),
@@ -435,6 +436,7 @@ function build(card, id) {
 
 function controls(id, s) {
   const has = !!commentOf(id);
+  const post = canPost(id);
   const box = el('div', {className: 'actions'});
   const row = el('div', {className: 'row'});
   box.appendChild(row);
@@ -456,9 +458,11 @@ function controls(id, s) {
   }
   if (s === 'pending') {
     if (has) {
-      if (canPost(id)) row.appendChild(button('Approve and post in Jira', () => approveAndPost(id), 'go'));
-      row.appendChild(button('Approve', () => save(id, 'approve', onlyBox.get(id) ? {comment_only: true} : {}), canPost(id) ? '' : 'go'));
-      row.appendChild(button('Edit wording', () => { plans.delete(id); editing.set(id, commentOf(id)); build(cards.get(id), id); }));  // a check made on the old wording no longer holds
+      // Nothing is saved yet, as with Approve and apply in Jira: the row stays pending, the check
+      // shows what Apply now will do, and Apply now records the approval as it claims the post.
+      if (post) row.appendChild(button('Approve and post in Jira', () => prepare(id, {post: true}), 'go'));
+      row.appendChild(button('Approve', () => save(id, 'approve', onlyBox.get(id) ? {comment_only: true} : {}), post ? '' : 'go'));
+      row.appendChild(button('Edit wording', () => { editing.set(id, commentOf(id)); build(cards.get(id), id); }));
     } else if (jira) {
       row.appendChild(button('Approve and apply in Jira', () => prepare(id), 'go'));
     } else {
@@ -467,7 +471,7 @@ function controls(id, s) {
     row.appendChild(button('Reject', () => save(id, 'reject')));
     if (has && hasOther(id)) {
       const tick = el('input', {type: 'checkbox', checked: !!onlyBox.get(id)});
-      tick.addEventListener('change', () => { onlyBox.set(id, !!tick.checked); plans.delete(id); paintAll(); });  // a check made before the tick no longer holds
+      tick.addEventListener('change', () => { onlyBox.set(id, !!tick.checked); paintAll(); });
       box.appendChild(el('label', {className: 'only'}, [tick, el('span', {textContent: ' Comment only: skip the status move and field edits'})]));
     }
     return box;
@@ -481,12 +485,12 @@ function controls(id, s) {
     if (has) {
       const d = decided.get(id);
       decidedBox(`Approved${typeof d.comment === 'string' ? ' with your wording' : ''}${d.comment_only ? ', comment only' : ''}. `
-        + (canPost(id) ? 'Click Post it for me to post it in Jira under your account. Or copy it, post it yourself, and click Mark posted.' : 'Copy the comment, post it in Jira, then click Mark posted.'));
-      if (canPost(id)) row.appendChild(button('Post it for me', () => prepare(id, {post: true}), 'go'));
+        + (post ? 'Click Post it for me to post it in Jira under your account. Or copy it, post it yourself, and click Mark posted.' : 'Copy the comment, post it in Jira, then click Mark posted.'));
+      if (post) row.appendChild(button('Post it for me', () => prepare(id, {post: true}), 'go'));
       // A pasted @Name is plain text in Jira; only a mention picked from Jira's list notifies anyone.
       if (MENTION.test(commentOf(id))) box.appendChild(el('p', {className: 'hint', textContent: "Before posting, delete each @Name and type @ to pick the person from Jira's list, or they won't be notified."}));
       const copied = copiedAt.has(id);
-      row.appendChild(button(copied ? 'Copied' : 'Copy comment', () => copy(id), copied ? 'go copied' : canPost(id) ? '' : 'go'));
+      row.appendChild(button(copied ? 'Copied' : 'Copy comment', () => copy(id), copied ? 'go copied' : post ? '' : 'go'));
       const key = rows.get(id).ticket;
       if (config && config.base && KEY.test(String(key || ''))) row.appendChild(el('a', {className: 'linkbtn', href: config.base + key, textContent: `Open ${key}`}));
       row.appendChild(jiraButton('Mark posted'));
@@ -572,12 +576,6 @@ function approveEdited(id, value) {
   const extra = text === original ? {} : {comment: text};
   if (onlyBox.get(id)) extra.comment_only = true;
   return save(id, 'approve', extra);
-}
-
-// Nothing is saved yet, as with Approve and apply in Jira: the row stays pending, the check
-// shows what Apply now will do, and Apply now records the approval as it claims the post.
-function approveAndPost(id) {
-  return prepare(id, {post: true});
 }
 
 function closeFailed(id) {
@@ -855,6 +853,14 @@ async function lease(ref, holder) {
   return !!(result && result.acquired);
 }
 
+// A document read from the server: its data ({} when missing), or null when the read came
+// from the local cache, which is never trusted for a claim.
+async function readFresh(ref) {
+  const snap = await ref.get();
+  if (snap.metadata && snap.metadata.fromCache) return null;
+  return (snap.exists && snap.data()) || {};
+}
+
 // The page acts in Jira only while meta/render names it or an older render. It claims the
 // slot when it is newer, under the lease and after reading the slot again, so a tab left on
 // an older render refuses. Never judged or claimed from a cache. Returns '' when this page
@@ -862,9 +868,8 @@ async function lease(ref, holder) {
 async function current() {
   const ref = db.doc('meta/render');
   const liveRender = async () => {
-    const snap = await ref.get();
-    if (snap.metadata && snap.metadata.fromCache) return null;
-    return snap.exists ? String((snap.data() || {}).id || '') : '';
+    const d = await readFresh(ref);
+    return d === null ? null : String(d.id || '');
   };
   const newer = live => live !== DATA.render_id && renderTime(live) >= renderTime(DATA.render_id);
   let live = await liveRender();
@@ -905,6 +910,17 @@ function sameDraft(id, stamp) {
   return !!(stamp && row && draft && row.drafted === stamp && draft.drafted === stamp);
 }
 
+// The row's checked plan if it still holds, else drops it. It holds for the draft, the
+// Comment only tick, and the wording it was made from, and for a post not yet started only
+// while the switch stays on: a started post is finished whatever the switch says.
+function livePlan(id) {
+  const p = plans.get(id);
+  if (!p) return null;
+  if (!sameDraft(id, p.drafted)) { plans.delete(id); setError(id, DRAFT_CHANGED); return null; }
+  if (editing.has(id) || p.only !== commentOnly(id) || (p.plan && p.plan.post && !prefs.post_comments && !posting(id))) { plans.delete(id); return null; }
+  return p;
+}
+
 // A row that can't go on as it stands: say why, and offer Close as failed unless it only waits.
 function stop(id, text, extra) {
   setError(id, text, {close: true, ...(extra || {})});
@@ -937,7 +953,8 @@ async function prepareTicket(id, spec) {
 // own buttons, or carried by a post that did not finish; Mark posted never posts.
 async function commentPlan(id, spec, myId, opts) {
   const d = (state(id) !== 'stale' && decided.get(id)) || {};
-  if (d.comment_id) return {commentId: String(d.comment_id), lines: [`Record your comment on ${spec.key} as posted.`]};
+  const record = commentId => ({commentId: String(commentId), lines: [`Record your comment on ${spec.key} as posted.`]});
+  if (d.comment_id) return record(d.comment_id);
   const unfinished = !!d.posting_at;
   const wantPost = !!(opts && opts.post) || unfinished;
   if (wantPost && !postable(id)) return {stop: 'This comment can\'t be posted from here. Copy it, post it in Jira yourself, then click Mark posted.', wait: true};
@@ -955,7 +972,7 @@ async function commentPlan(id, spec, myId, opts) {
       ? `You added a comment to ${spec.key} after this row started posting, and it may be this row's. Pick it if it is; otherwise close this as failed and check the ticket. It is not posted again.`
       : manyMine(spec.key)};
   }
-  return {commentId: chosen.id, lines: [`Record your comment on ${spec.key} as posted.`]};
+  return record(chosen.id);
 }
 
 // A plan's stop: its text, its choices, and Close as failed unless it only waits.
@@ -1009,7 +1026,7 @@ async function prepare(id, opts) {
       }
       plan = {commentId, from: issue.status, post};
     }
-    plans.set(id, {lines, plan, at: Date.now(), drafted: stamp});
+    plans.set(id, {lines, plan, at: Date.now(), drafted: stamp, only: commentOnly(id)});
   } catch (err) {
     stop(id, jiraError(err, false));
   } finally {
@@ -1057,23 +1074,22 @@ async function applyTicket(id, spec, plan) {
 // Jira) has no decision saved yet; the claim is its approval, with Comment only if ticked.
 // Returns null when refused (having said why), {commentId} when it is already posted, else {}.
 async function claimPost(id) {
+  const refuse = why => { setError(id, why); return null; };
   const ref = db.doc('choices/' + id);
-  if (!(await lease(ref, TAB))) { setError(id, BUSY_ELSEWHERE); return null; }
-  const snap = await ref.get();
-  if (snap.metadata && snap.metadata.fromCache) { setError(id, 'Could not read this row from the server. Try again in a moment.'); return null; }
-  const live = (snap.exists && snap.data()) || {};
+  if (!(await lease(ref, TAB))) return refuse(BUSY_ELSEWHERE);
+  const live = await readFresh(ref);
+  if (live === null) return refuse('Could not read this row from the server. Try again in a moment.');
   const saved = !!live.action;  // a lease may leave the document behind with no decision in it
   const fresh = !saved && state(id) === 'pending';
-  if (!fresh && (!['approve', 'applying'].includes(live.action) || live.item_updated !== (rows.get(id) || {}).drafted)) { setError(id, DRAFT_CHANGED); return null; }
+  if (!fresh && (!['approve', 'applying'].includes(live.action) || live.item_updated !== (rows.get(id) || {}).drafted)) return refuse(DRAFT_CHANGED);
   if (live.comment_id) { decided.set(id, live); return {commentId: String(live.comment_id)}; }
   const only = commentOnly(id) ? {comment_only: true} : {};
   const age = Date.now() - Date.parse(live.claimed_at || live.posting_at || 0);
-  if (live.action === 'applying' && live.posting_tab && live.posting_tab !== TAB && age < CLAIM_MS) { setError(id, BUSY_ELSEWHERE); return null; }
+  if (live.action === 'applying' && live.posting_tab && live.posting_tab !== TAB && age < CLAIM_MS) return refuse(BUSY_ELSEWHERE);
   if (saved) decided.set(id, live);  // save() builds on this tab's copy; the fresh read replaces it
   const now = new Date().toISOString();
   if (!(await save(id, 'applying', {...only, posting_at: live.posting_at || now, claimed_at: now, posting_tab: TAB}))) return null;
-  const back = await ref.get();
-  if ((back.metadata && back.metadata.fromCache) || ((back.exists && back.data()) || {}).posting_tab !== TAB) { setError(id, BUSY_ELSEWHERE); return null; }
+  if (((await readFresh(ref)) || {}).posting_tab !== TAB) return refuse(BUSY_ELSEWHERE);
   return {};
 }
 
@@ -1091,19 +1107,15 @@ async function postComment(id, spec, myId) {
   const p = await call('addOrEditJiraIssueComment', {cloudId: config.site, issueIdOrKey: spec.key, commentBody: spec.comment, contentFormat: 'markdown'});
   const made = p && (p.commentId || p.id || (p.data && (p.data.commentId || p.data.id)));
   if (!made) throw {code: 'tool_error', message: `Jira did not return the new comment's id. Try again: it looks for the comment on ${spec.key} first.`};
-  const commentId = String(made);
-  if (!(await save(id, 'applying', {comment_id: commentId}))) return {stop: `The comment is on ${spec.key}, but this page could not note that. Try again: it finds the comment first.`};
-  busy(id, true);
-  return {commentId, posted: true};
+  return {commentId: String(made), posted: true};
 }
 
 async function applyNow(id) {
   const spec = specOf(id);
-  const prepared = plans.get(id);
-  if (!prepared) return;
+  const prepared = livePlan(id);
+  if (!prepared) return paintAll();
   const plan = prepared.plan;
   plans.delete(id);
-  if (!sameDraft(id, prepared.drafted)) { setError(id, DRAFT_CHANGED); paintAll(); return; }
   setError(id, '');
   phase(id, 'Making the change in Jira');
   try {
@@ -1128,7 +1140,9 @@ async function applyNow(id) {
     const extra = {before: fp.before};
     if (plan.commentId) extra.comment_id = plan.commentId;
     if (commentOnly(id)) extra.comment_only = true;  // a pending row's tick, saved with its approval
-    if (!(await save(id, 'applying', extra))) return;
+    if (!(await save(id, 'applying', extra))) {
+      return postedNow ? halt(id, {stop: `The comment is on ${spec.key}, but this page could not note that. Try again: it finds the comment first.`}) : undefined;
+    }
     busy(id, true);
     const notes = postedNow ? ['posted the comment'] : plan.commentId ? ['comment found on the ticket'] : [];
     if (sp.move) {
@@ -1170,8 +1184,9 @@ postSwitch.addEventListener('change', async () => {
   const on = !!postSwitch.checked;
   postSwitch.disabled = true;
   try {
-    await db.doc('meta/prefs').set({...prefs, post_comments: on});
-    prefs = {...prefs, post_comments: on};
+    const next = {...prefs, post_comments: on};
+    await db.doc('meta/prefs').set(next);
+    prefs = next;
     prefsError = '';
   } catch (err) {
     prefsError = 'Could not save the switch. Try again.';
