@@ -29,6 +29,10 @@ const HALTED = ['Blocked', 'Canceled', 'ARCHIVED'];
 const ACTIONS = ['approve', 'reject', 'applying', 'done', 'failed'];
 const CLOSED = ['done', 'reject', 'failed'];  // a row in one of these leaves for the log
 const CARRY = ['comment', 'comment_only', 'comment_id', 'created_key', 'posting', 'posting_at', 'posting_tab'];  // kept as a row moves from approve to done
+const LEASE_MS = 5000;         // the db lease on a claim; it ends on its own
+const CLAIM_MS = 120000;       // another tab's claim younger than this is a post in progress
+const LOOKBACK_MS = 60000;     // a retry counts the viewer's comments from this long before the first try
+const CLOCK_SLACK_MS = 120000; // a comment this long before its row was queued still matches it
 const SERVER = DATA.server || 'Atlassian MCP';  // the connector's name from the settings, as the page declares it
 const KEY = /^([A-Z][A-Z0-9]*)-\d+$/;
 const MENTION = /(^|\s)@[A-Z]/;
@@ -678,12 +682,20 @@ function overlap(a, b) {
 }
 
 // Comments by the viewer, made after the row was queued, sharing at least 80% of their
-// words with the approved wording, and not already recorded for another row. With `after`,
-// every comment of theirs made since then counts, however its words read back: a post whose
-// answer was lost may come back from Jira's markdown round trip under 80%.
-async function findComment(id, spec, myId, after) {
+// words with the approved wording, and not already recorded for another row.
+function findComment(id, spec, myId) {
   const want = words(spec.comment);
-  const since = after != null ? after : Date.parse(spec.created) - 120000;
+  return myComments(id, spec, myId, Date.parse(spec.created) - CLOCK_SLACK_MS, body => overlap(want, words(body)) >= 0.8);
+}
+
+// Every comment of the viewer's made since `after` and not recorded for another row, however
+// its words read back: a post whose answer was lost may come back from Jira's markdown round
+// trip under 80%.
+function findSince(id, spec, myId, after) {
+  return myComments(id, spec, myId, after, () => true);
+}
+
+async function myComments(id, spec, myId, since, keep) {
   const taken = new Set();
   for (const [other, d] of decided) if (other !== id && d && d.comment_id) taken.add(String(d.comment_id));
   const hits = [];
@@ -696,7 +708,7 @@ async function findComment(id, spec, myId, after) {
       if (jiraTime(c.created) < since) { older = true; continue; }
       if (!c.author || c.author.accountId !== myId || taken.has(String(c.id))) continue;
       const body = plainText(c.body);
-      if (after != null || overlap(want, words(body)) >= 0.8) hits.push({id: String(c.id), created: String(c.created), text: body.trim()});
+      if (keep(body)) hits.push({id: String(c.id), created: String(c.created), text: body.trim()});
     }
     if (older || page.isLast !== false || list.length === 0) break;
     start += list.length;
@@ -833,7 +845,7 @@ function renderTime(id) { return /^\d{8}T\d{12}-[0-9a-f]+$/.test(String(id || ''
 // skips this and keeps the read-then-write.
 async function lease(ref, holder) {
   if (typeof ref.acquire !== 'function') return true;
-  const result = await ref.acquire({holder, ttlMs: 5000});
+  const result = await ref.acquire({holder, ttlMs: LEASE_MS});
   return !!(result && result.acquired);
 }
 
@@ -871,6 +883,8 @@ function jiraError(err, write) {
 
 const OUT_OF_DATE = 'This page is older than the latest version, so it can\'t act in Jira. Reload it.';
 const DRAFT_CHANGED = 'This draft changed after you checked it. Check it again.';
+const BUSY_ELSEWHERE = 'Another tab or device is posting this row. Wait a minute, then reload.';
+const manyMine = key => `More than one of your comments on ${key} matches this row. Pick the one you posted for it.`;
 
 // A plan holds only for the draft it was made from. Rows and drafts arrive in separate
 // snapshots, so both must still carry the stamp.
@@ -904,6 +918,38 @@ async function prepareTicket(id, spec) {
   return {lines, plan: {existing: found[0] || '', links}};
 }
 
+// What Apply now does with the row's comment: {commentId} records one, {post} posts it, and
+// {stop} says why neither can (wait: true when it only needs the user, with no Close as
+// failed). Posting is asked for by its own buttons, or carried by a post that did not
+// finish; Mark posted never posts.
+async function commentPlan(id, spec, myId, opts) {
+  const d = decided.get(id) || {};
+  const unfinished = !!(d.posting && !d.comment_id);
+  const wantPost = !!(opts && opts.post) || unfinished;
+  if (wantPost && !postable(id)) return {stop: 'This comment can\'t be posted from here. Copy it, post it in Jira yourself, then click Mark posted.', wait: true};
+  let hits = await findComment(id, spec, myId);
+  let loose = false;
+  if (!hits.length && unfinished && d.posting_at) {
+    hits = await findSince(id, spec, myId, Date.parse(d.posting_at) - LOOKBACK_MS);
+    loose = hits.length > 0;
+  }
+  const chosen = hits.length === 1 && !loose ? hits[0] : hits.find(h => h.id === picks.get(id));
+  if (hits.length === 0 && !wantPost) return {stop: `Your comment was not found on ${spec.key}. Post it in Jira, then click Mark posted again.`};
+  if (hits.length === 0) return {post: true, lines: [`Post the comment shown on ${spec.key} under your account.`]};
+  if (!chosen) {
+    return {choices: hits, stop: loose
+      ? `You added a comment to ${spec.key} after this row started posting, and it may be this row's. Pick it if it is; otherwise close this as failed and check the ticket. It is not posted again.`
+      : manyMine(spec.key)};
+  }
+  return {commentId: chosen.id, lines: [`Record your comment on ${spec.key} as posted.`]};
+}
+
+// A plan's stop: its text, its choices, and Close as failed unless it only waits.
+function halt(id, result) {
+  if (result.wait) return setError(id, result.stop);
+  return stop(id, result.stop, result.choices ? {choices: result.choices} : {});
+}
+
 async function prepare(id, opts) {
   if (!jira || !config) return;
   const spec = specOf(id);
@@ -920,7 +966,7 @@ async function prepare(id, opts) {
     let plan;
     if (spec.new_ticket) {
       const tp = await prepareTicket(id, spec);
-      if (tp.stop) return tp.wait ? setError(id, tp.stop) : stop(id, tp.stop);
+      if (tp.stop) return halt(id, tp);
       lines = tp.lines;
       plan = tp.plan;
     } else {
@@ -928,32 +974,11 @@ async function prepare(id, opts) {
       let commentId = '';
       let post = false;
       if (spec.comment) {
-        // Posting is asked for by its own buttons, or carried by a post that did not finish;
-        // Mark posted never posts.
-        const d = decided.get(id) || {};
-        const unfinished = !!(d.posting && !d.comment_id);
-        const wantPost = !!(opts && opts.post) || unfinished;
-        if (wantPost && !postable(id)) return setError(id, 'This comment can\'t be posted from here. Copy it, post it in Jira yourself, then click Mark posted.');
-        let hits = await findComment(id, spec, myId);
-        let loose = false;
-        if (!hits.length && unfinished && d.posting_at) {
-          hits = await findComment(id, spec, myId, Date.parse(d.posting_at) - 60000);
-          loose = hits.length > 0;
-        }
-        const picked = picks.get(id);
-        const chosen = hits.length === 1 && !loose ? hits[0] : hits.find(h => h.id === picked);
-        if (hits.length === 0 && !wantPost) return stop(id, `Your comment was not found on ${spec.key}. Post it in Jira, then click Mark posted again.`);
-        if (hits.length === 0) {
-          post = true;
-          lines.push(`Post the comment shown on ${spec.key} under your account.`);
-        } else if (!chosen) {
-          return stop(id, loose
-            ? `You added a comment to ${spec.key} after this row started posting, and it may be this row's. Pick it if it is; otherwise close this as failed and check the ticket. It is not posted again.`
-            : `More than one of your comments on ${spec.key} matches this row. Pick the one you posted for it.`, {choices: hits});
-        } else {
-          commentId = chosen.id;
-          lines.push(`Record your comment on ${spec.key} as posted.`);
-        }
+        const cp = await commentPlan(id, spec, myId, opts);
+        if (cp.stop) return halt(id, cp);
+        lines.push(...cp.lines);
+        commentId = cp.commentId || '';
+        post = !!cp.post;
       }
       const fp = fieldPlan(spec, issue, myId);
       if (fp.stop) return stop(id, fp.stop);
@@ -1009,14 +1034,13 @@ async function applyTicket(id, spec, plan) {
 }
 
 // Claims a post for this tab: under the row's lease, the row read fresh from the server,
-// refused while another tab's claim is under two minutes old, then this tab's claim written
-// and read back. So two tabs or devices never both post one row. The first try's time is
-// kept for a later retry. A row still pending (Approve and post in Jira) has no decision
-// saved yet; the claim is its approval, with Comment only if ticked.
+// refused while another tab's claim is under CLAIM_MS old, then this tab's claim written and
+// read back. So two tabs or devices never both post one row. The first try's time is kept
+// for a later retry. A row still pending (Approve and post in Jira) has no decision saved
+// yet; the claim is its approval, with Comment only if ticked.
 async function claimPost(id) {
   const ref = db.doc('choices/' + id);
-  const busyElsewhere = 'Another tab or device is posting this row. Wait a minute, then reload.';
-  if (!(await lease(ref, TAB))) { stop(id, busyElsewhere); return false; }
+  if (!(await lease(ref, TAB))) { stop(id, BUSY_ELSEWHERE); return false; }
   const snap = await ref.get();
   if (snap.metadata && snap.metadata.fromCache) { setError(id, 'Could not read this row from the server. Try again in a moment.'); return false; }
   const live = (snap.exists && snap.data()) || {};
@@ -1024,11 +1048,29 @@ async function claimPost(id) {
   if (!fresh && (!['approve', 'applying'].includes(live.action) || live.item_updated !== (rows.get(id) || {}).drafted)) { setError(id, DRAFT_CHANGED); return false; }
   const only = commentOnly(id) ? {comment_only: true} : {};
   const age = Date.now() - Date.parse(live.posting_at || 0);
-  if (live.action === 'applying' && live.posting_tab && live.posting_tab !== TAB && age < 120000) { stop(id, busyElsewhere); return false; }
+  if (live.action === 'applying' && live.posting_tab && live.posting_tab !== TAB && age < CLAIM_MS) { stop(id, BUSY_ELSEWHERE); return false; }
   if (!(await save(id, 'applying', {...only, posting: true, posting_at: live.posting_at || new Date().toISOString(), posting_tab: TAB}))) return false;
   const back = await ref.get();
-  if ((back.metadata && back.metadata.fromCache) || ((back.exists && back.data()) || {}).posting_tab !== TAB) { stop(id, busyElsewhere); return false; }
+  if ((back.metadata && back.metadata.fromCache) || ((back.exists && back.data()) || {}).posting_tab !== TAB) { stop(id, BUSY_ELSEWHERE); return false; }
   return true;
+}
+
+// Posts the row's comment under this tab's claim, unless another tab, or a hand post, put it
+// on the ticket since the check. Returns {commentId, posted}, {stop, choices} when the row
+// can't go on, or null when the claim was refused.
+async function postComment(id, spec, myId) {
+  if (!(await claimPost(id))) return null;
+  busy(id, true);
+  const again = await findComment(id, spec, myId);
+  if (again.length > 1) return {stop: manyMine(spec.key), choices: again};
+  if (again.length === 1) return {commentId: again[0].id, posted: false};
+  const p = await call('addOrEditJiraIssueComment', {cloudId: config.site, issueIdOrKey: spec.key, commentBody: spec.comment, contentFormat: 'markdown'});
+  const made = p && (p.commentId || p.id || (p.data && (p.data.commentId || p.data.id)));
+  if (!made) throw {code: 'tool_error', message: `Jira did not return the new comment's id. Try again: it looks for the comment on ${spec.key} first.`};
+  const commentId = String(made);
+  if (!(await save(id, 'applying', {comment_id: commentId}))) return {stop: `The comment is on ${spec.key}, but this page could not note that. Try again: it finds the comment first.`};
+  busy(id, true);
+  return {commentId, posted: true};
 }
 
 async function applyNow(id) {
@@ -1051,22 +1093,11 @@ async function applyNow(id) {
     if (sp.move && issue.status !== plan.from) throw {code: 'changed', message: `${spec.key} is now ${issue.status}, not ${plan.from}. Try again to check it afresh.`};
     let postedNow = false;
     if (plan.post) {
-      if (!(await claimPost(id))) return;
-      busy(id, true);
-      // Looked for again: another tab, or a hand post, may have put it there since the check.
-      const again = await findComment(id, spec, myId);
-      if (again.length > 1) return stop(id, `More than one of your comments on ${spec.key} matches this row. Pick the one you posted for it.`, {choices: again});
-      if (again.length === 1) {
-        plan.commentId = again[0].id;
-      } else {
-        const p = await call('addOrEditJiraIssueComment', {cloudId: config.site, issueIdOrKey: spec.key, commentBody: spec.comment, contentFormat: 'markdown'});
-        const made = p && (p.commentId || p.id || (p.data && (p.data.commentId || p.data.id)));
-        if (!made) throw {code: 'tool_error', message: `Jira did not return the new comment's id. Try again: it looks for the comment on ${spec.key} first.`};
-        plan.commentId = String(made);
-        postedNow = true;
-        if (!(await save(id, 'applying', {comment_id: plan.commentId}))) return stop(id, `The comment is on ${spec.key}, but this page could not note that. Try again: it finds the comment first.`);
-        busy(id, true);
-      }
+      const pc = await postComment(id, spec, myId);
+      if (!pc) return;
+      if (pc.stop) return halt(id, pc);
+      plan.commentId = pc.commentId;
+      postedNow = pc.posted;
     }
     // Saved first, as in applyTicket, with the values being replaced kept as an undo copy.
     const extra = {before: fp.before};
