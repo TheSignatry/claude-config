@@ -128,7 +128,8 @@ function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP'], links
 // fromCache: every get() answers as if from the local cache.
 // lease: true grants every acquire, false refuses it, null leaves acquire out (an older
 // runtime), and a function runs on each acquire with the path and returns the answer.
-function fakeDb(initial, {fromCache = false, lease = true} = {}) {
+// leaseCreates: a granted acquire leaves an empty document where there was none.
+function fakeDb(initial, {fromCache = false, lease = true, leaseCreates = false} = {}) {
   const store = {rows: {}, drafts: {}, choices: {}, meta: {}, ...structuredClone(initial)};
   const watchers = {};
   const acquired = [];
@@ -144,7 +145,9 @@ function fakeDb(initial, {fromCache = false, lease = true} = {}) {
         get: async () => ({exists: id in store[name], data: () => store[name][id], metadata: {fromCache}}),
         ...(lease === null ? {} : {acquire: async ({holder, ttlMs}) => {
           acquired.push({path, holder, ttlMs});
-          return {acquired: typeof lease === 'function' ? lease(path) : lease};
+          const granted = typeof lease === 'function' ? lease(path) : lease;
+          if (granted && leaseCreates && !(id in store[name])) { store[name][id] = {}; emit(name); }
+          return {acquired: granted};
         }}),
       };
     },
@@ -153,11 +156,11 @@ function fakeDb(initial, {fromCache = false, lease = true} = {}) {
 
 async function settle() { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)); }
 
-async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = null, server = 'Atlassian MCP', fromCache = false, postOn = false, lease = true}) {
+async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = null, server = 'Atlassian MCP', fromCache = false, postOn = false, lease = true, leaseCreates = false}) {
   const ids = {};
   for (const id of PAGE_IDS) ids[id] = new El();
   ids['page-data'].textContent = JSON.stringify({render_id: '20261214T120000000000-aa', server});
-  const db = fakeDb({rows, drafts, choices, meta: {...(meta || {config: CONFIG}), ...(postOn ? {prefs: {post_comments: true}} : {})}}, {fromCache, lease});
+  const db = fakeDb({rows, drafts, choices, meta: {...(meta || {config: CONFIG}), ...(postOn ? {prefs: {post_comments: true}} : {})}}, {fromCache, lease, leaseCreates});
   const clipboard = {text: null};
   globalThis.document = {getElementById: id => ids[id] || null, createElement: tag => new El(tag)};
   globalThis.window = {claude: {use: async name => (name === 'db' ? db : name === 'mcp' ? jira : null)}};
@@ -834,6 +837,44 @@ test('switch on: approve and post, then the move', async () => {
   assert.equal(d.comment_id, 'c900');
   assert.ok(d.notes.includes('posted the comment'));
   assert.match(d.result, /focusedCommentId=c900/);
+});
+
+test('approve and post, then Edit wording: the check is dropped, so the old text is not posted', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  await click(card(page, 1), 'Approve and post in Jira');
+  assert.ok(btn(card(page, 1), 'Apply now'));
+  await click(card(page, 1), 'Edit wording');
+  assert.equal(btn(card(page, 1), 'Apply now'), null, 'no Apply now beside the editor');
+  await click(card(page, 1), 'Cancel');
+  assert.equal(btn(card(page, 1), 'Apply now'), null, 'the check does not come back');
+  assert.deepEqual(jira.writes, []);
+});
+
+test('approve and post, then the switch off: the check is dropped and nothing posts', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  await click(card(page, 1), 'Approve and post in Jira');
+  page.ids['post-switch'].checked = false;
+  page.ids['post-switch'].fire('change'); await settle();
+  assert.equal(btn(card(page, 1), 'Apply now'), null);
+  assert.equal(btn(card(page, 1), 'Approve and post in Jira'), null);
+  assert.deepEqual(jira.writes, []);
+});
+
+test('a lease that leaves an empty choice behind: the row stays pending and posts once', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira, {leaseCreates: true});
+  await click(card(page, 1), 'Approve and post in Jira');
+  await click(card(page, 1), 'Apply now');
+  assert.equal(posts(jira).length, 1);
+  assert.equal(page.db.store.choices[1].action, 'done');
+});
+
+test('an empty choice reads as no decision', async () => {
+  const page = await load({rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: WORDS})}, choices: {1: {}}});
+  assert.ok(inSection(page, 'review', 1));
+  assert.ok(btn(card(page, 1), 'Approve'));
 });
 
 test('approve and post, then Cancel: nothing saved, and the row is still pending', async () => {

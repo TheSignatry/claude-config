@@ -229,6 +229,12 @@ class Status(unittest.TestCase):
         self.assertEqual([(o["path"], o["ifVersion"]) for o in report["prune_ops"]],
                          [("rows/3", 4), ("drafts/3", 2), ("choices/3", 2)])
 
+    def test_a_choice_with_no_action_is_pending(self):
+        # What a db lease may leave behind before the page saves a decision.
+        rows = [doc(1, {"id": 1, "ticket": "PROJ-1", "drafted": "a", "draft_version": 1, "logged": False}, 1)]
+        report = jq.status(empty_db(rows=rows, choices=[doc(1, {"holder": "tab"}, 1)]))
+        self.assertEqual([(r["id"], r["state"]) for r in report["open"]], [(1, "pending")])
+
     def test_logged_rows_are_never_open_and_prune_only_when_closed_long_ago(self):
         logged = {"drafted": "a", "draft_version": 1, "logged": True}
         rows = [doc(5, {"id": 5, "ticket": "PROJ-5", **logged, "closed": "2026-01-01T10:00:00.000Z"}, 3),

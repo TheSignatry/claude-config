@@ -397,7 +397,8 @@ def status(db: dict) -> dict:
                 if found:
                     report["prune_ops"].append(write("delete", f"choices/{key}", None, found["version"]))
             continue
-        decision = found["data"] if found else None
+        # A choice with no action is what a lease left behind, not a decision.
+        decision = found["data"] if found and found["data"].get("action") else None
         stale = bool(decision) and decision.get("item_updated") != row.get("drafted")
         action = None if stale or decision is None else decision.get("action")
         line = {"id": row["id"], "ticket": row.get("ticket"), "title": row.get("title"),

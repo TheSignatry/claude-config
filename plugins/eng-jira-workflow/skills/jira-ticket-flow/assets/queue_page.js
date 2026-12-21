@@ -410,6 +410,9 @@ function build(card, id) {
   }
   if (busyIds.has(id)) parts.push(el('p', {className: 'working', attrs: {role: 'status'}, textContent: (phases.get(id) || 'Saving') + '…'}));
   if (plans.has(id) && !sameDraft(id, plans.get(id).drafted)) { plans.delete(id); setError(id, DRAFT_CHANGED); }
+  // The switch turned off since the check: a post not yet started is dropped. A started one
+  // (posting_at) is finished whatever the switch says.
+  if (plans.has(id) && (plans.get(id).plan || {}).post && !prefs.post_comments && !(decided.get(id) || {}).posting_at) plans.delete(id);
   const err = errors.get(id);
   if (err) {
     parts.push(enter(el('p', {className: 'err', attrs: {role: 'alert'}, textContent: err.text}), err.at));
@@ -455,7 +458,7 @@ function controls(id, s) {
     if (has) {
       if (canPost(id)) row.appendChild(button('Approve and post in Jira', () => approveAndPost(id), 'go'));
       row.appendChild(button('Approve', () => save(id, 'approve', onlyBox.get(id) ? {comment_only: true} : {}), canPost(id) ? '' : 'go'));
-      row.appendChild(button('Edit wording', () => { editing.set(id, commentOf(id)); build(cards.get(id), id); }));
+      row.appendChild(button('Edit wording', () => { plans.delete(id); editing.set(id, commentOf(id)); build(cards.get(id), id); }));  // a check made on the old wording no longer holds
     } else if (jira) {
       row.appendChild(button('Approve and apply in Jira', () => prepare(id), 'go'));
     } else {
@@ -892,7 +895,7 @@ const OUT_OF_DATE = 'This page is older than the latest version, so it can\'t ac
 const UNREAD = 'Could not read this page\'s version from the server, so it won\'t act in Jira yet. Try again in a moment.';
 const RENDER_BUSY = 'Another open copy of this page is taking its turn to act in Jira. Try again in a moment.';
 const DRAFT_CHANGED = 'This draft changed after you checked it. Check it again.';
-const BUSY_ELSEWHERE = 'Another tab or device is posting this row. Wait a minute, then reload.';
+const BUSY_ELSEWHERE = `Another tab or device is posting this row. Wait ${CLAIM_MS / 60000} minutes, then try again.`;
 const manyMine = key => `More than one of your comments on ${key} matches this row. Pick the one you posted for it.`;
 
 // A plan holds only for the draft it was made from. Rows and drafts arrive in separate
@@ -1059,13 +1062,14 @@ async function claimPost(id) {
   const snap = await ref.get();
   if (snap.metadata && snap.metadata.fromCache) { setError(id, 'Could not read this row from the server. Try again in a moment.'); return null; }
   const live = (snap.exists && snap.data()) || {};
-  const fresh = !snap.exists && state(id) === 'pending';
+  const saved = !!live.action;  // a lease may leave the document behind with no decision in it
+  const fresh = !saved && state(id) === 'pending';
   if (!fresh && (!['approve', 'applying'].includes(live.action) || live.item_updated !== (rows.get(id) || {}).drafted)) { setError(id, DRAFT_CHANGED); return null; }
   if (live.comment_id) { decided.set(id, live); return {commentId: String(live.comment_id)}; }
   const only = commentOnly(id) ? {comment_only: true} : {};
   const age = Date.now() - Date.parse(live.claimed_at || live.posting_at || 0);
   if (live.action === 'applying' && live.posting_tab && live.posting_tab !== TAB && age < CLAIM_MS) { setError(id, BUSY_ELSEWHERE); return null; }
-  if (snap.exists) decided.set(id, live);  // save() builds on this tab's copy; the fresh read replaces it
+  if (saved) decided.set(id, live);  // save() builds on this tab's copy; the fresh read replaces it
   const now = new Date().toISOString();
   if (!(await save(id, 'applying', {...only, posting_at: live.posting_at || now, claimed_at: now, posting_tab: TAB}))) return null;
   const back = await ref.get();
@@ -1204,7 +1208,7 @@ use('db').then(found => {
   db = found;
   watch('rows', rows, (id, v) => rows.set(id, v));
   watch('drafts', drafts, (id, v) => drafts.set(id, v));
-  watch('choices', decided, (id, v) => decided.set(id, v));
+  watch('choices', decided, (id, v) => { if (v.action) decided.set(id, v); });  // one with no action is a lease's, not a decision
   db.collection('meta').onSnapshot(snap => {
     for (const doc of snap.docs) {
       if (String(doc.id) === 'config') config = doc.data();
