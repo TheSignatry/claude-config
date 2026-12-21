@@ -362,6 +362,12 @@ class CommandLine(unittest.TestCase):
         # executeWrite only makes links (D2 b).
         self.assertEqual(script.count("call('executeWrite'"), 1)
         self.assertEqual(re.findall(r"\bcall\('executeWrite', \{name: '(\w+)'", script), ["createJiraIssueLink"])
+        # The page only ever adds a comment: one call, and never with a commentId, which
+        # would edit one instead.
+        self.assertEqual(script.count("call('addOrEditJiraIssueComment'"), 1)
+        posting = re.search(r"call\('addOrEditJiraIssueComment', (\{[^}]*\})\)", script).group(1)
+        self.assertNotIn("commentId", posting)
+        self.assertIn("contentFormat: 'markdown'", posting)
 
     def test_render_has_every_id_the_page_script_uses(self):
         page = jq.render("r1", "Atlassian MCP")

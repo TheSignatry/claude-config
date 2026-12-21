@@ -66,15 +66,19 @@ class El {
 
 // Every id the page script looks up; test_jira_queue.py checks render() has each one.
 const PAGE_IDS = ['to-post', 'review', 'dbnote', 'approve-all', 'done-note', 'n-post', 'n-pending', 'n-flagged', 'n-closed',
-  'go-post', 'go-review', 'go-flagged', 'go-closed', 'h-post', 'h-review', 'h-log', 'post-empty', 'review-empty', 'log', 'page-data'];
+  'go-post', 'go-review', 'go-flagged', 'go-closed', 'h-post', 'h-review', 'h-log', 'post-empty', 'review-empty', 'log', 'page-data',
+  'post-switch'];
 const ME = 'acc-me';
 const CONFIG = {site: 's', base: 'https://x/browse/',
   projects: {TT: {flow: ['To Do', 'In Progress', 'Review', 'Done']}}, hash: 'h'};
 
 // New tickets get keys TT-500, TT-501, and on. linksShow: false makes a new link never appear.
-function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP'], linksShow = true} = {}) {
+// A posted comment gets id c900, c901, and on, and shows on the ticket; postAnswer: false
+// posts it but answers with no id, as a lost answer would.
+function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP'], linksShow = true, postAnswer = true} = {}) {
   const writes = [];
   let nextKey = 500;
+  let nextComment = 900;
   const reads = {
     atlassianUserInfo: () => ({accountId: ME}),
     getJiraIssue: ({issueIdOrKey}) => {
@@ -93,6 +97,12 @@ function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP'], links
     callTool: async (server, tool, input) => {
       if (reads[tool]) return {payload: reads[tool](input)};
       writes.push({tool, input});
+      if (tool === 'addOrEditJiraIssueComment') {
+        const id = `c${nextComment++}`;
+        const t = tickets[input.issueIdOrKey];
+        (t.comments ||= []).unshift({id, body: input.commentBody, created: new Date().toISOString(), author: {accountId: ME}});
+        return {payload: postAnswer ? {commentId: id} : {}};
+      }
       if (tool === 'createJiraIssue') {
         const key = `TT-${nextKey++}`;
         tickets[key] = {status: 'To Do', links: []};
@@ -132,11 +142,11 @@ function fakeDb(initial, {fromCache = false} = {}) {
 
 async function settle() { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)); }
 
-async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = null, server = 'Atlassian MCP', fromCache = false}) {
+async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = null, server = 'Atlassian MCP', fromCache = false, postOn = false}) {
   const ids = {};
   for (const id of PAGE_IDS) ids[id] = new El();
   ids['page-data'].textContent = JSON.stringify({render_id: '20261214T120000000000-aa', server});
-  const db = fakeDb({rows, drafts, choices, meta: meta || {config: CONFIG}}, {fromCache});
+  const db = fakeDb({rows, drafts, choices, meta: {...(meta || {config: CONFIG}), ...(postOn ? {prefs: {post_comments: true}} : {})}}, {fromCache});
   const clipboard = {text: null};
   globalThis.document = {getElementById: id => ids[id] || null, createElement: tag => new El(tag)};
   globalThis.window = {claude: {use: async name => (name === 'db' ? db : name === 'mcp' ? jira : null)}};
@@ -715,6 +725,163 @@ test('a comment with an @mention says to pick the person in Jira', async () => {
     choices: {1: {id: 1, action: 'approve', item_updated: 'd1'}, 2: {id: 2, action: 'approve', item_updated: 'd2'}}});
   assert.match(card(page, 1).allText, /type @ to pick the person from Jira's list/);
   assert.doesNotMatch(card(page, 2).allText, /pick the person/, 'an address is not a mention');
+});
+
+// ---------- the page posts approved comments when its switch is on ----------
+
+const WORDS = 'Work started in repo on branch tt1.';
+const postPage = (jira, extra = {}) => load({jira, postOn: true, rows: {1: row(1, 'TT-1')},
+  drafts: {1: draft(1, {comment: WORDS, status_from: 'To Do', status_to: 'In Progress'})}, ...extra});
+const posts = jira => jira.writes.filter(w => w.tool === 'addOrEditJiraIssueComment');
+
+test('switch off: no post button, and nothing is posted', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira, {postOn: false});
+  assert.equal(page.ids['post-switch'].checked, false);
+  assert.equal(page.ids['post-switch'].disabled, false, 'usable with the connector');
+  assert.equal(btn(card(page, 1), 'Approve and post'), null);
+  await click(card(page, 1), 'Approve');
+  assert.equal(btn(card(page, 1), 'Post it for me'), null);
+  assert.match(card(page, 1).allText, /Copy the comment, post it in Jira, then click Mark posted/);
+  assert.deepEqual(jira.writes, []);
+});
+
+test('the switch saves to meta/prefs and shows the post buttons', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira, {postOn: false});
+  page.ids['post-switch'].checked = true;
+  page.ids['post-switch'].fire('change'); await settle();
+  assert.deepEqual(page.db.store.meta.prefs, {post_comments: true});
+  assert.ok(btn(card(page, 1), 'Approve and post in Jira'));
+});
+
+test('switch on: approve and post, then the move', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  assert.equal(page.ids['post-switch'].checked, true);
+  await click(card(page, 1), 'Approve and post in Jira');
+  assert.match(card(page, 1).allText, /Post the comment shown on TT-1 under your account/);
+  assert.match(card(page, 1).allText, /Move TT-1 in Jira from To Do to In Progress/);
+  assert.deepEqual(jira.writes, [], 'nothing before Apply now');
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(jira.writes.map(w => w.tool), ['addOrEditJiraIssueComment', 'transitionJiraIssue']);
+  assert.deepEqual(posts(jira)[0].input, {cloudId: 's', issueIdOrKey: 'TT-1', commentBody: WORDS, contentFormat: 'markdown'});
+  const d = page.db.store.choices[1];
+  assert.equal(d.action, 'done');
+  assert.equal(d.comment_id, 'c900');
+  assert.ok(d.notes.includes('posted the comment'));
+  assert.match(d.result, /focusedCommentId=c900/);
+});
+
+test('a comment already posted by hand is recorded, not posted again', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', comments: [posted('77', WORDS)]}}});
+  const page = await postPage(jira);
+  await click(card(page, 1), 'Approve and post in Jira');
+  assert.match(card(page, 1).allText, /Record your comment on TT-1 as posted/);
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(posts(jira), []);
+  assert.equal(page.db.store.choices[1].comment_id, '77');
+});
+
+test('posted by hand between the check and Apply now: recorded, not posted', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  await click(card(page, 1), 'Approve and post in Jira');
+  jira.tickets['TT-1'].comments = [posted('78', WORDS)];
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(posts(jira), []);
+  assert.equal(page.db.store.choices[1].comment_id, '78');
+});
+
+test('Mark posted never posts, even with the switch on', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  await click(card(page, 1), 'Approve');
+  assert.ok(btn(card(page, 1), 'Post it for me'));
+  await click(card(page, 1), 'Mark posted');
+  assert.match(card(page, 1).allText, /Your comment was not found on TT-1/);
+  assert.equal(btn(card(page, 1), 'Apply now'), null);
+  assert.deepEqual(jira.writes, []);
+});
+
+test('Post it for me on an approved row posts it', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  await click(card(page, 1), 'Approve');
+  await click(card(page, 1), 'Post it for me');
+  await click(card(page, 1), 'Apply now');
+  assert.equal(posts(jira).length, 1);
+  assert.equal(page.db.store.choices[1].action, 'done');
+});
+
+test('a lost answer, then Try again: no second post, and the row asks to pick', async () => {
+  const jira = fakeJira({postAnswer: false, tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  await click(card(page, 1), 'Approve and post in Jira');
+  await click(card(page, 1), 'Apply now');
+  assert.equal(posts(jira).length, 1);
+  let d = page.db.store.choices[1];
+  assert.equal(d.action, 'applying');
+  assert.equal(d.posting, true);
+  assert.match(card(page, 1).allText, /Posting the comment did not finish/);
+  // Jira's markdown round trip changed the words enough that the 80% match misses it.
+  jira.tickets['TT-1'].comments[0].body = 'Started on it.';
+  await click(card(page, 1), 'Try again');
+  assert.match(card(page, 1).allText, /after this row started posting/);
+  assert.equal(btn(card(page, 1), 'Apply now'), null);
+  await click(card(page, 1), 'Use the comment from');
+  await click(card(page, 1), 'Apply now');
+  assert.equal(posts(jira).length, 1, 'never posted twice');
+  d = page.db.store.choices[1];
+  assert.equal(d.action, 'done');
+  assert.equal(d.comment_id, 'c900');
+});
+
+test('comment only, ticked, with approve and post: only the comment is written', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  const tick = card(page, 1).find(e => e.tagName === 'INPUT');
+  tick.checked = true; tick.fire('change'); await settle();
+  await click(card(page, 1), 'Approve and post in Jira');
+  assert.doesNotMatch(card(page, 1).allText, /Move TT-1/);
+  await click(card(page, 1), 'Apply now');
+  assert.deepEqual(jira.writes.map(w => w.tool), ['addOrEditJiraIssueComment']);
+  assert.equal(page.db.store.choices[1].comment_only, true);
+});
+
+test('an @mention comment offers no post button', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await load({jira, postOn: true, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {comment: '@Pat Example, which date?'})}});
+  assert.equal(btn(card(page, 1), 'Approve and post'), null);
+  await click(card(page, 1), 'Approve');
+  assert.equal(btn(card(page, 1), 'Post it for me'), null);
+  assert.match(card(page, 1).allText, /type @ to pick the person/);
+});
+
+test('without the connector the switch is disabled and nothing offers to post', async () => {
+  const page = await postPage(null);
+  assert.equal(page.ids['post-switch'].disabled, true);
+  assert.equal(btn(card(page, 1), 'Approve and post'), null);
+});
+
+test('another tab posting the row: Apply now refuses and posts nothing', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  await click(card(page, 1), 'Approve and post in Jira');
+  // Another tab claims the post after this one's check.
+  page.db.store.choices[1] = {...page.db.store.choices[1], action: 'applying', posting: true,
+    posting_at: new Date().toISOString(), posting_tab: 'other-tab'};
+  await click(card(page, 1), 'Apply now');
+  assert.match(card(page, 1).allText, /Another tab or device is posting this row/);
+  assert.deepEqual(jira.writes, []);
+});
+
+test('approve all never posts', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira);
+  page.ids['approve-all'].fire('click'); await settle();
+  assert.equal(page.db.store.choices[1].action, 'approve');
+  assert.deepEqual(jira.writes, []);
 });
 
 if (OPS_PATH) {

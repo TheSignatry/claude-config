@@ -4,8 +4,10 @@
 The queue lives in the queue page's artifact db, which only the owner can read or write.
 The page is where every row is decided and finished: the user approves, rejects, edits,
 and marks comments posted there, and the page makes the other changes in Jira through
-their own Atlassian connector. It never posts a comment. Nothing here talks to Jira or
-to the db: Claude runs the db reads and writes this script prints.
+their own Atlassian connector. It posts a comment only when the user's own switch on the
+page is on and they click Apply now on a plan that names the post; otherwise they post it
+by hand. Nothing here talks to Jira or to the db: Claude runs the db reads and writes this
+script prints.
 
   jira_queue.py check < drafts.json               refuse drafts the page couldn't finish
   jira_queue.py prepare --db FILE < drafts.json   print the db_write ops that queue them
@@ -28,18 +30,23 @@ The db (one writer per document):
                  {"id", "action": "approve" | "reject" | "applying" | "done" | "failed",
                   "item_updated": the draft's drafted stamp, "at", and optionally
                   "comment" (edited wording), "comment_only", "comment_id", "result",
-                  "notes", "reason" (failed), "created_key", "before"}.
+                  "notes", "reason" (failed), "created_key", "before", and while the page
+                  posts a comment, "posting", "posting_at" (the first try's time), and
+                  "posting_tab" (the tab that claimed the post)}.
   meta/next      Claude. {"value": next row number}.
   meta/config    Claude. {"site", "base", "projects": {"PROJ": {"flow": [...]}}, "hash"}. The
                  connector's name is in the page itself (render), so it is set in one place.
   meta/render    The page claims it for its render id; Claude saves it after a publish. A
                  render id is the render's UTC time, then a hash of the page's code and
                  declaration, so prepare can tell when the live page was built from others.
+  meta/prefs     The page. {"post_comments": bool}: the user's switch for posting approved
+                 comments. Claude never writes it, and prepare ignores it.
 
 A row's state comes from its decision: none is pending; approve on a comment row is
-waiting for the user to post; done is posted; reject, rejected; failed, failed; applying,
-interrupted. A decision whose item_updated isn't the draft's drafted stamp is stale:
-the draft changed after it, and the page asks for a new decision.
+waiting for the user to post, or for the page to post it on their click; done is posted;
+reject, rejected; failed, failed; applying, interrupted. A decision whose item_updated
+isn't the draft's drafted stamp is stale: the draft changed after it, and the page asks
+for a new decision.
 
 What the page does in Jira, on the user's clicks only. Before any write it re-reads the
 ticket, so the rules hold as of the click: status moves only forward along the project's
@@ -47,6 +54,15 @@ flow, never out of Blocked, Canceled, ARCHIVED, or a Done-category status, and s
 else's ticket gets no move or field edit. A field edit is made only while the field still
 holds its base (its value when drafted); one already holding the approved value is
 skipped; a description Jira returns as HTML (images, mentions, panels) stops the row.
+With the switch on, "Approve and post in Jira" or "Post it for me" checks first for the
+user's own comment (as Mark posted does) and records it if found. Otherwise Apply now
+claims the post for its tab (the row read fresh from the server, the claim read back),
+looks once more, posts the approved wording as markdown through
+addOrEditJiraIssueComment, never with a commentId, and saves the new comment's id before
+any other change. A retry of a post that did not finish never posts again when any
+comment of the user's has appeared on the ticket since the first try; it asks the user to
+pick. A comment with an @Name stays by hand, since posted as markdown it would notify
+nobody. Mark posted never posts.
 Mark posted finds the user's own comment on the ticket: made no earlier than 2 minutes
 before the row was queued, sharing at least 80% of the words in the two texts together,
 and not already recorded for another row; with several matches the user picks one. For
@@ -441,7 +457,7 @@ def render(render_id: str, server: str) -> str:
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jira update queue</title>
-<meta name="claude:search" content="A review queue of drafted Jira ticket updates: comments, status moves, field edits, and new tickets, each numbered. Every draft is decided and finished on this page: approve, reject, or edit it, copy an approved comment and mark it posted, and the page checks the comment is on the ticket and makes the row's status move, field edits, or new ticket in Jira after you confirm. Approved comments waiting to be posted come first, then pending drafts in full text, then a log. A plain work list in The Signatry's colours and type under its wordmark, like a change review board.">
+<meta name="claude:search" content="A review queue of drafted Jira ticket updates: comments, status moves, field edits, and new tickets, each numbered. Every draft is decided and finished on this page: approve, reject, or edit it, copy an approved comment and mark it posted, or with the page's switch on let the page post it, and the page checks the comment is on the ticket and makes the row's status move, field edits, or new ticket in Jira after you confirm. Approved comments waiting to be posted come first, then pending drafts in full text, then a log. A plain work list in The Signatry's colours and type under its wordmark, like a change review board.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lora:wght@400&family=Mulish:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -449,14 +465,14 @@ def render(render_id: str, server: str) -> str:
 <main class="band">
 <header class="brand">{logo_html()}</header>
 <h1>Jira update queue</h1>
-<p class="sub">Every draft is decided and finished here. Approve, reject, or edit it. Approved comments are posted in Jira by hand: copy one, post it, then click Mark posted, and the page checks it is on the ticket and makes the row's other changes after you confirm. Rows with no comment are approved and applied in one step. New drafts appear here as Claude queues them.</p>
+<p class="sub">Every draft is decided and finished here. Approve, reject, or edit it. Approved comments are posted in Jira by hand: copy one, post it, then click Mark posted, and the page checks it is on the ticket and makes the row's other changes after you confirm. With "Post approved comments for me" on, the page posts the comment itself when you click Apply now, under your account. Rows with no comment are approved and applied in one step. New drafts appear here as Claude queues them.</p>
 <nav class="counts" aria-label="Queue sections">
   <button class="tile" id="go-post"><b id="n-post">0</b>to post</button>
   <button class="tile" id="go-review"><b id="n-pending">0</b>pending</button>
   <button class="tile" id="go-flagged"><b id="n-flagged">0</b>flagged</button>
   <button class="tile" id="go-closed"><b id="n-closed">0</b>closed</button>
 </nav>
-<div class="bar"><p id="dbnote" aria-live="polite">Loading the queue.</p><button id="approve-all" hidden>Approve all unflagged</button></div>
+<div class="bar"><p id="dbnote" aria-live="polite">Loading the queue.</p><label class="switch"><input type="checkbox" id="post-switch" disabled> Post approved comments for me</label><button id="approve-all" hidden>Approve all unflagged</button></div>
 <div class="notice" id="done-note" role="status" hidden></div>
 <h2 id="h-post">Waiting for you to post in Jira</h2>
 <div id="to-post"></div>
@@ -476,7 +492,7 @@ def render(render_id: str, server: str) -> str:
 
 
 PAGE_TOOLS = ("atlassianUserInfo", "getJiraIssue", "listJiraIssueComments", "transitionJiraIssue", "editJiraIssue",
-              "createJiraIssue", "searchJiraIssuesUsingJql", "executeWrite")
+              "createJiraIssue", "searchJiraIssuesUsingJql", "executeWrite", "addOrEditJiraIssueComment")
 
 
 def declaration(server: str) -> dict:
