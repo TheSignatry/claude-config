@@ -36,9 +36,10 @@ The db (one writer per document):
   meta/next      Claude. {"value": next row number}.
   meta/config    Claude. {"site", "base", "projects": {"PROJ": {"flow": [...]}}, "hash"}. The
                  connector's name is in the page itself (render), so it is set in one place.
-  meta/render    The page claims it for its render id; Claude saves it after a publish. A
-                 render id is the render's UTC time, then a hash of the page's code and
-                 declaration, so prepare can tell when the live page was built from others.
+  meta/render    The page claims it for its render id, under the db's short lease so two
+                 tabs can't both claim it; Claude saves it after a publish. A render id is
+                 the render's UTC time, then a hash of the page's code and declaration, so
+                 prepare can tell when the live page was built from others.
   meta/prefs     The page. {"post_comments": bool}: the user's switch for posting approved
                  comments. Claude never writes it, and prepare ignores it.
 

@@ -122,12 +122,15 @@ function fakeJira({tickets = {}, search = [], servers = ['Atlassian MCP'], links
 
 // A fake db: collections of {id: data}, with snapshots to every watcher on each write.
 // fromCache: every get() answers as if from the local cache.
-function fakeDb(initial, {fromCache = false} = {}) {
+// lease: true grants every acquire, false refuses it, null leaves acquire out (an older
+// runtime), and a function runs on each acquire with the path and returns the answer.
+function fakeDb(initial, {fromCache = false, lease = true} = {}) {
   const store = {rows: {}, drafts: {}, choices: {}, meta: {}, ...structuredClone(initial)};
   const watchers = {};
+  const acquired = [];
   const emit = name => (watchers[name] || []).forEach(cb => cb({docs: Object.entries(store[name]).map(([id, v]) => ({id, data: () => v}))}));
   return {
-    store, emit,
+    store, emit, acquired,
     collection: name => ({onSnapshot: cb => { (watchers[name] ||= []).push(cb); cb({docs: Object.entries(store[name] || {}).map(([id, v]) => ({id, data: () => v}))}); }}),
     doc: path => {
       const [name, id] = path.split('/');
@@ -135,6 +138,10 @@ function fakeDb(initial, {fromCache = false} = {}) {
         set: async v => { store[name][id] = structuredClone(v); emit(name); },
         delete: async () => { delete store[name][id]; emit(name); },
         get: async () => ({exists: id in store[name], data: () => store[name][id], metadata: {fromCache}}),
+        ...(lease === null ? {} : {acquire: async ({holder, ttlMs}) => {
+          acquired.push({path, holder, ttlMs});
+          return {acquired: typeof lease === 'function' ? lease(path) : lease};
+        }}),
       };
     },
   };
@@ -142,11 +149,11 @@ function fakeDb(initial, {fromCache = false} = {}) {
 
 async function settle() { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)); }
 
-async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = null, server = 'Atlassian MCP', fromCache = false, postOn = false}) {
+async function load({rows = {}, drafts = {}, choices = {}, jira = null, meta = null, server = 'Atlassian MCP', fromCache = false, postOn = false, lease = true}) {
   const ids = {};
   for (const id of PAGE_IDS) ids[id] = new El();
   ids['page-data'].textContent = JSON.stringify({render_id: '20261214T120000000000-aa', server});
-  const db = fakeDb({rows, drafts, choices, meta: {...(meta || {config: CONFIG}), ...(postOn ? {prefs: {post_comments: true}} : {})}}, {fromCache});
+  const db = fakeDb({rows, drafts, choices, meta: {...(meta || {config: CONFIG}), ...(postOn ? {prefs: {post_comments: true}} : {})}}, {fromCache, lease});
   const clipboard = {text: null};
   globalThis.document = {getElementById: id => ids[id] || null, createElement: tag => new El(tag)};
   globalThis.window = {claude: {use: async name => (name === 'db' ? db : name === 'mcp' ? jira : null)}};
@@ -680,6 +687,39 @@ test('a cached read never claims the render or acts in Jira', async () => {
   assert.deepEqual(jira.writes, []);
 });
 
+test('the render claim is taken under a lease', async () => {
+  const page = await load({});
+  assert.deepEqual(page.db.acquired, [{path: 'meta/render', holder: '20261214T120000000000-aa', ttlMs: 5000}]);
+  assert.equal(page.db.store.meta.render.id, '20261214T120000000000-aa');
+});
+
+test('a refused render lease stops Apply now and leaves the slot alone', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await load({jira, lease: false, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_to: 'In Progress'})}});
+  await click(card(page, 1), 'Approve and apply in Jira');
+  assert.match(card(page, 1).allText, /older than the latest version/);
+  assert.equal(page.db.store.meta.render, undefined);
+  assert.deepEqual(jira.writes, []);
+});
+
+test('a newer render that lands while the lease is taken keeps the slot', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  let store;
+  const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {status_to: 'In Progress'})},
+    lease: path => { if (path === 'meta/render' && store) store.meta.render = {id: '20991231T000000000000-ff'}; return true; }});
+  store = page.db.store;
+  delete store.meta.render;
+  await click(card(page, 1), 'Approve and apply in Jira');
+  assert.match(card(page, 1).allText, /older than the latest version/);
+  assert.equal(store.meta.render.id, '20991231T000000000000-ff');
+  assert.deepEqual(jira.writes, []);
+});
+
+test('a runtime without leases still claims the render slot', async () => {
+  const page = await load({lease: null});
+  assert.equal(page.db.store.meta.render.id, '20261214T120000000000-aa');
+});
+
 test('Apply now refuses a draft that changed after the check', async () => {
   const jira = fakeJira({tickets: {'TT-1': {status: 'To Do', summary: 'Old name'}}});
   const page = await load({jira, rows: {1: row(1, 'TT-1')}, drafts: {1: draft(1, {fields: {summary: 'New name'}, base: {summary: 'Old name'}})}});
@@ -871,6 +911,15 @@ test('another tab posting the row: Apply now refuses and posts nothing', async (
   // Another tab claims the post after this one's check.
   page.db.store.choices[1] = {...page.db.store.choices[1], action: 'applying', posting: true,
     posting_at: new Date().toISOString(), posting_tab: 'other-tab'};
+  await click(card(page, 1), 'Apply now');
+  assert.match(card(page, 1).allText, /Another tab or device is posting this row/);
+  assert.deepEqual(jira.writes, []);
+});
+
+test('a refused lease on the row: Apply now posts nothing', async () => {
+  const jira = fakeJira({tickets: {'TT-1': {status: 'To Do'}}});
+  const page = await postPage(jira, {lease: path => path !== 'choices/1'});
+  await click(card(page, 1), 'Approve and post in Jira');
   await click(card(page, 1), 'Apply now');
   assert.match(card(page, 1).allText, /Another tab or device is posting this row/);
   assert.deepEqual(jira.writes, []);

@@ -824,16 +824,32 @@ async function createTicket(t) {
 // before that (16 hex characters) count as older than any timed one.
 function renderTime(id) { return /^\d{8}T\d{12}-[0-9a-f]+$/.test(String(id || '')) ? String(id) : ''; }
 
+// The db's short lease on a document, so two tabs that claim it at the same moment can't both
+// win: a bare read then write lets both. Leases end on their own. A runtime without leases
+// skips this and keeps the read-then-write.
+async function lease(ref, holder) {
+  if (typeof ref.acquire !== 'function') return true;
+  const result = await ref.acquire({holder, ttlMs: 5000});
+  return !!(result && result.acquired);
+}
+
 // The page acts in Jira only while meta/render names it or an older render. It claims the
-// slot when it is newer, so a tab left on an older render refuses. Never judged or claimed
-// from a cache.
+// slot when it is newer, under the lease and after reading the slot again, so a tab left on
+// an older render refuses. Never judged or claimed from a cache.
 async function current() {
-  const snap = await db.doc('meta/render').get();
-  if (snap.metadata && snap.metadata.fromCache) return false;
-  const live = snap.exists ? (snap.data() || {}).id : '';
+  const ref = db.doc('meta/render');
+  const liveRender = async () => {
+    const snap = await ref.get();
+    if (snap.metadata && snap.metadata.fromCache) return null;
+    return snap.exists ? String((snap.data() || {}).id || '') : '';
+  };
+  const newer = live => live === null || (live !== DATA.render_id && renderTime(live) >= renderTime(DATA.render_id));
+  let live = await liveRender();
   if (live === DATA.render_id) return true;
-  if (renderTime(live) >= renderTime(DATA.render_id)) return false;
-  await db.doc('meta/render').set({id: DATA.render_id});
+  if (newer(live) || !(await lease(ref, DATA.render_id))) return false;
+  live = await liveRender();
+  if (newer(live)) return false;
+  if (live !== DATA.render_id) await ref.set({id: DATA.render_id});
   return true;
 }
 
@@ -988,12 +1004,14 @@ async function applyTicket(id, spec, plan) {
   await save(id, 'done', {result: config.base + key, created_key: key, notes});
 }
 
-// Claims a post for this tab: the row read fresh from the server, refused while another tab's
-// claim is under two minutes old, then this tab's claim written and read back. So two tabs
-// or devices never both post one row. The first try's time is kept for a later retry.
+// Claims a post for this tab: under the row's lease, the row read fresh from the server,
+// refused while another tab's claim is under two minutes old, then this tab's claim written
+// and read back. So two tabs or devices never both post one row. The first try's time is
+// kept for a later retry.
 async function claimPost(id) {
   const ref = db.doc('choices/' + id);
   const busyElsewhere = 'Another tab or device is posting this row. Wait a minute, then reload.';
+  if (!(await lease(ref, TAB))) { stop(id, busyElsewhere); return false; }
   const snap = await ref.get();
   if (snap.metadata && snap.metadata.fromCache) { setError(id, 'Could not read this row from the server. Try again in a moment.'); return false; }
   const live = (snap.exists && snap.data()) || {};
